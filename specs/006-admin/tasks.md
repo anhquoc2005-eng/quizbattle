@@ -56,15 +56,21 @@
     - **M9a** (kiểm role trong controller): cả hai test 61 request đỏ, đều là 60 lần 403 và 1 lần 429.
     - **M9b** (thêm; rate limiter chạy trước authorization): hai test trên đỏ như M9a; ẩn danh và admin bị khóa nhận 500 thay vì 401.
     - **Role cũ** (thêm; không đọc lại trước khi trả về): chỉ đỏ `Login_RoleChangedWhileVerifyingPassword…`.
-- [ ] T021 **Checkpoint**: commit `feat: policy quản trị đọc quyền từ database và API nhật ký`, push, CI xanh.
+- [x] T021 **Checkpoint**: commit `feat: policy quản trị đọc quyền từ database và API nhật ký`, push, CI xanh.
+  - CI xanh trên `1107687`; 712/712 test xanh, 0 bỏ qua (chạy trên máy).
 
 ## Đợt 4: Danh sách user, khóa và mở khóa
 
-- [ ] T022 `GET /api/admin/users`: `ILIKE` có escape, phân trang, thứ tự ổn định; DTO không có `PasswordHash`/`TokenVersion`. (QĐ3b, QĐ5)
+Tách hai lần push: **4a** (T022 và phần Danh sách của T025), **4b** (phần còn lại).
+
+**Quy tắc test đồng thời (4b)**: không dùng `Task.Delay` để chờ, chỉ đồng bộ bằng barrier/hook hoặc `pg_blocking_pids`. Mỗi test đồng thời chạy ít nhất 20 vòng ở bản không mutation; báo số vòng và số lần `40P01` (phải bằng 0).
+
+- [x] T022 `GET /api/admin/users`: `ILIKE` có escape, phân trang, thứ tự ổn định; DTO không có `PasswordHash`/`TokenVersion`. (QĐ3b, QĐ5)
 - [ ] T023 Khung transaction cho thao tác lên user trong `AdminRepository`: khóa cả hai dòng theo `Id` → **kiểm lại dòng admin** (`Role`, `LockedAt`, `TokenVersion = tv`; không đạt → 403 `admin_revoked`) → kiểm RequestId → 404 → nghiệp vụ → ghi dữ liệu và nhật ký → commit; bắt lỗi `IX_AdminActions_RequestId`. Thêm cờ/hook `internal`: `UseRowLocks`, `LockAdminRow`, `BeforeWrite`, `BeforeCommit`. (QĐ1, QĐ3d, QĐ4, C9, Đ1)
 - [ ] T024 Endpoint khóa/mở khóa và kiểm đầu vào: `invalid_request_id`, `cannot_target_self`, `already_locked`, `not_locked`. (QĐ2, QĐ3b, C8)
 - [ ] T025 Test `Http/AdminUsersHttpTests.cs`:
-  - Danh sách: `Users_Anonymous401_User403_Admin200`; `Users_SearchEmailOrName_IsCaseInsensitive`; `Users_SearchWildcards_AreLiteral`; `Users_Pagination_IsStable`; `Users_InvalidSearchOrPage_Returns400WithCode`; `Users_Response_HasNoSecrets`.
+  - Danh sách: `Users_Anonymous401_User403_Admin200`; `Users_SearchEmailOrName_IsCaseInsensitive`; `Users_SearchWildcards_AreLiteral`; `Users_Pagination_IsStable`; `Users_InvalidSearchOrPage_Returns400WithCode`; `Users_Response_HasExpectedFieldsAndNoSecrets`.
+    - **Xong ở 4a**: 6 test; toàn bộ 718/718 xanh, 0 bỏ qua. Thêm ngoài spec: từ khóa có ký tự NUL (`%00`) trả 400 `invalid_search`, vì Postgres không nhận ký tự này.
   - Khóa/mở khóa: `LockUnlock_Anonymous401_User403_Admin204`; `Lock_OldTokenRejectedOnNextRequest`; `Unlock_KeepsVersion_OldTokenStillRejected`; `Lock_AnotherAdmin_Succeeds`; `Lock_Self_Returns409CannotTargetSelf`; `Lock_AlreadyLockedOrUnlock_NotLocked_Returns409WithoutActionOrVersionChange`; `LockUnlock_UnknownUser_Returns404`; `LockUnlock_MissingOrEmptyRequestId_Returns400`; `LockUnlock_Success_WritesOneAction`. (QĐ2, QĐ3b, QĐ4, QĐ5, C8)
 - [ ] T026 Test `Integration/AdminUserTransactionTests.cs`: `Write_FailsBeforeCommit_LeavesNoActionAndNoChange`; `Lock_SameRequestId_ReturnsDuplicateRequest` (tuần tự và đồng thời: một dòng nhật ký, version tăng đúng một lần); `DuplicateRequestId_TwoAdminsDifferentTargets_OneSucceedsOne409` (bên thua không đổi dữ liệu); `FailedRequest_DoesNotConsumeRequestId`; `CrossAdmins_ManyRounds_NoDeadlock` (gọi repository trực tiếp, không qua xác thực; mỗi vòng đặt lại trạng thái, đúng một bên thành công, bên kia `admin_revoked`); `CrossAdmins_TargetOnlyLock_Deadlocks`.
   - Kiểm lại quyền, qua HTTP và dựng theo `plan.md` (M16): `MutualLock_BothPastAuth_One204One403AdminRevoked` (đúng một bên bị khóa, một dòng nhật ký, không có `40P01`); `UserAction_AdminRevokedWhileWaiting_Returns403AdminRevoked` (ba trường hợp: thu quyền, đặt `LockedAt`, chỉ đổi version; không đổi dữ liệu, không có nhật ký). (QĐ1, QĐ4, C9, Đ1)
@@ -109,7 +115,7 @@
 ## Đợt 8: Thống kê và SQL production
 
 - [ ] T049 `GET /api/admin/stats`: số trận tính theo `VietnamDay` với cận đổi sang UTC; luôn trả đủ 4 trạng thái phòng. (QĐ3a, Đ4)
-- [ ] T050 Test `Integration/AdminStatsTests.cs`. DB test dùng chung, nên so **chênh lệch trước/sau** hoặc dùng `FakeTimeProvider` với ngày riêng cho mỗi test: `Stats_FinishedToday_UsesVietnamMidnightBoundaries` (ngay trước, đúng và ngay sau mốc 17:00 UTC); `Stats_Last7Days_IncludesTodayAndPreviousSix`; `Stats_OnlyFinishedRoomsCountAsMatches`; `Stats_RoomsByStatus_AllFourPresent`; `Stats_UsersRoomsAiPractice_MatchSeededData` (AI chỉ tính `global`, XP chỉ tính hôm nay); `Stats_NoCountersForDay_ReturnsZero`. Test HTTP: `Stats_Anonymous401_User403_Admin200`. (QĐ3a, QĐ5)
+- [ ] T050 Test `Integration/AdminStatsTests.cs`. DB test dùng chung, nên so **chênh lệch trước/sau** hoặc dùng `FakeTimeProvider` với ngày riêng cho mỗi test: `Stats_FinishedToday_UsesVietnamMidnightBoundaries` (ngay trước, đúng và ngay sau mốc 17:00 UTC); `Stats_Last7Days_IncludesTodayAndPreviousSix`; `Stats_OnlyFinishedRoomsCountAsMatches`; `Stats_RoomsByStatus_AllFourPresent`; `Stats_UsersRoomsAiPractice_MatchSeededData` (AI chỉ tính `global`, XP chỉ tính hôm nay); `Stats_NoCountersForDay_ReturnsZero`. Test HTTP: `Stats_Anonymous401_User403_Admin200`; `Paging_NonNumericOrBeyondInt_Returns400WithoutCode` (`page=abc` và `page` vượt `int`, cho cả `users` và `actions`: lỗi 400 mặc định của ASP.NET, không có `code`) để chốt hành vi. (QĐ3a, QĐ5)
 - [ ] T051 Test rà soát `AdminEndpoints_AllRequireAdminPolicyAndRateLimit`: duyệt mọi endpoint `/api/admin/*` đã đăng ký, xác nhận có policy `Admin`, có rate limit `admin`, không có `[AllowAnonymous]` và danh sách khớp đúng 9 endpoint trong `plan.md`, để endpoint mới không bị sót. (QĐ5)
 - [ ] T052 Xuất `D:\IT_Code\Quiz_Battle\sql\006-AddAdmin.sql` (ngoài repo) bằng lệnh trong `plan.md`. Kiểm `DROP`, `DELETE`, `TRUNCATE`, vị trí `ADD CONSTRAINT`, cặp transaction và RLS; ghi kích thước và SHA-256. (QĐ7, C12)
 - [ ] T053 Chạy file SQL **hai lần** trên DB tạm ở `AddPracticeMode` có dữ liệu mẫu, rồi xóa **đúng** DB tạm đó. Ghi kết quả: mã thoát, dữ liệu trước/sau, lịch sử migration, CHECK, RLS. Không chạm DB dev hay production. (QĐ7)

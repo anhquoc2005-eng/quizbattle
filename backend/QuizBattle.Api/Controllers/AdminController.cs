@@ -17,6 +17,13 @@ namespace QuizBattle.Api.Controllers;
 [Route("api/admin")]
 public sealed class AdminController(IAdminService adminService) : ControllerBase
 {
+    [HttpGet("users")]
+    [ProducesResponseType<PagedResult<AdminUserDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<PagedResult<AdminUserDto>>> GetUsers(
+        [FromQuery] string? search = null, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default) =>
+        Ok(await adminService.GetUsersAsync(search, page, pageSize, cancellationToken));
+
     [HttpGet("actions")]
     [ProducesResponseType<PagedResult<AdminActionDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

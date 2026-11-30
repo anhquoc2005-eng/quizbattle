@@ -46,6 +46,22 @@ public sealed class AdminController(IAdminService adminService) : ControllerBase
         return NoContent();
     }
 
+    [HttpPost("users/{id:guid}/coin-adjustments")]
+    [ProducesResponseType<CoinAdjustmentResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<CoinAdjustmentResult>> AdjustCoins(Guid id, AdminAdjustmentRequest request, CancellationToken cancellationToken) =>
+        Ok(await adminService.AdjustCoinsAsync(GetActor(), id, request, cancellationToken));
+
+    [HttpPost("users/{id:guid}/xp-adjustments")]
+    [ProducesResponseType<XpAdjustmentResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<XpAdjustmentResult>> AdjustXp(Guid id, AdminAdjustmentRequest request, CancellationToken cancellationToken) =>
+        Ok(await adminService.AdjustXpAsync(GetActor(), id, request, cancellationToken));
+
     [HttpGet("actions")]
     [ProducesResponseType<PagedResult<AdminActionDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

@@ -205,12 +205,35 @@ Một câu khóa cả hai theo `Id` giữ đúng thứ tự mà `CLAUDE.md:60` y
 - **Vì sao cần**: policy đọc quyền **trước** khi request chờ khóa. A và B khóa lẫn nhau thì cả hai đều qua policy. Khi đã xếp hàng ở khóa, bên chạy sau thấy mình vừa bị khóa và nhận 403 `admin_revoked`.
 - **Ở đâu**: trong `AdminRepository`, cùng transaction. Controller chỉ truyền `userId` và `tv` của token xuống; controller và service không kiểm role. Dùng lại hàm so `LockedAt`/version của REST và hub, rồi kiểm thêm `Role`.
 - **Không thay policy**: user thường vẫn bị policy chặn trước rate limit, không tới được bước này.
-- **Dữ liệu phải mới**: dùng chính dòng mà câu khóa trả về. Ở READ COMMITTED, sau khi hết chờ, Postgres trả về phiên bản mới nhất của dòng. Trước câu khóa, `DbContext` không được theo dõi (track) entity `User` đó, vì EF sẽ giữ giá trị cũ của entity đã theo dõi. Bước xác thực dùng projection nên không theo dõi entity nào.
+- **Dữ liệu phải mới**: dùng chính dòng mà câu khóa trả về. Ở READ COMMITTED, sau khi hết chờ, Postgres trả về phiên bản mới nhất của dòng. Trước câu khóa, `DbContext` không được theo dõi (track) entity `User` đó, vì EF sẽ giữ giá trị cũ của entity đã theo dõi. Bước xác thực dùng projection nên không theo dõi entity nào. `EnsureNotTracked` kiểm điều này **trước khi mở transaction**: nếu đã theo dõi dòng admin hoặc dòng đích thì ném `InvalidOperationException` (lỗi lập trình, 500), chưa khóa và chưa ghi gì. `User` khác được theo dõi thì không ảnh hưởng.
 - **Đứng trước RequestId**: admin đã mất quyền không được biết thêm thông tin, kể cả RequestId đã tồn tại hay chưa.
 
 **Vì sao kiểm RequestId sau khi có khóa**: hai request trùng của cùng một admin phải xếp hàng ở khóa. Request sau chạy câu lệnh mới (READ COMMITTED) nên thấy dòng vừa commit và trả `duplicate_request`, không trả nhầm `already_locked`. Unique index vẫn cần cho trường hợp **hai admin khác nhau**, nhắm hai user khác nhau, dùng cùng RequestId: họ không chung khóa nào, nên phải bắt lỗi `23505` để trả 409 thay vì 500.
 
 **Cộng số**: cộng bằng `long` rồi mới kiểm. Kết quả âm → `insufficient_*`; vượt `int.MaxValue` → 409 `amount_overflow`, không để số bị tràn.
+
+### Thứ tự khóa dòng của mọi luồng chạm `Users`
+"KEY SHARE" là khóa do FK tự lấy khi INSERT. Nó xung đột với `FOR UPDATE` nhưng không xung đột với `UPDATE` cột không phải khóa.
+
+| Luồng | Khóa theo thứ tự |
+|---|---|
+| Admin chỉnh Xu/XP (`AdminRepository.ExecuteOnUserAsync`) | `Users` {admin, đích}, `ORDER BY "Id" FOR UPDATE` → INSERT `AdminActions` (KEY SHARE dòng admin, đã giữ) → INSERT `CoinTransactions`/`XpAdjustments` (KEY SHARE dòng đích, đã giữ, và `AdminActions` vừa tạo). Không chạm `Rooms` |
+| Admin khóa/mở khóa (cùng hàm) | `Users` {admin, đích}, `ORDER BY "Id" FOR UPDATE` → INSERT `AdminActions` |
+| Mua đồ (`AvatarRepository.PurchaseAsync`) | 1 dòng `Users` của mình `FOR UPDATE` → `UserAvatarItems` (KEY SHARE `AvatarItems`) → `CoinTransactions` |
+| Lưu nhân vật (`SaveUserAvatarAsync`) | Không `FOR UPDATE`, không ghi `Users`. INSERT lần đầu lấy KEY SHARE 1 dòng `Users` của mình và các `AvatarItems`; các lần sau là UPDATE, không chạm `Users` |
+| Nộp đáp án ôn tập (`PracticeRepository.SubmitAnswerAsync`) | 1 dòng `Users` của mình `FOR UPDATE` → upsert `PracticeXpDaily` → INSERT `PracticeAnswers` (KEY SHARE `PracticeSessions`, `Questions`), UPDATE `PracticeSessions` và `Users` |
+| Chốt thưởng cuối trận (`GameRepository.LockRoomAsync`) | 1 dòng `Rooms` `FOR UPDATE` → **mọi** `Users` là người chơi có tài khoản, `ORDER BY "Id" FOR UPDATE` → `MatchRewards`/`CoinTransactions` (FK chỉ chạm các dòng đã giữ). Chủ phòng không bị khóa nếu không phải người chơi |
+| Vào phòng (`JoinPlayerAsync`) | 1 dòng `Rooms` `FOR UPDATE` → INSERT `Players` (KEY SHARE 1 dòng `Users`). Vào lại chỉ UPDATE `Players` |
+| Nộp đáp án trong trận | 1 dòng `Rooms` `FOR SHARE`; chỉ đọc thường `Users`, không khóa |
+| Tạo phòng; bắt đầu lượt ôn tập | Không khóa tường minh. INSERT lấy KEY SHARE 1 dòng `Users` (lượt ôn tập thêm `Rooms`) |
+| Đăng ký; xác thực; chủ phòng xóa phòng | INSERT dòng mới; chỉ đọc; xóa `Rooms` không khóa `Users` |
+
+**Cặp có thể deadlock** (cần ít nhất hai luồng giữ một dòng rồi chờ dòng khác):
+- **Chốt thưởng × chỉnh Xu/XP, khi trận có cả admin và đích** là cặp nguy hiểm nhất, vì cả hai đều khóa nhiều dòng `Users`. Chốt thưởng **có** khóa theo `Id`, thao tác admin cũng vậy và không chờ `Rooms`, nên không tạo vòng chờ. Nếu chỉ khóa đích (M6) mà admin.Id < đích.Id thì có vòng chờ: thao tác admin giữ đích, chờ dòng admin ở FK; chốt thưởng giữ dòng admin, chờ đích. Chốt thưởng khóa ngược `Id` (M20) cũng gây deadlock.
+- **Admin × admin** và **hai phòng có chung người chơi cùng chốt thưởng**: an toàn nhờ cùng thứ tự `Id`.
+- **Mua đồ hoặc ôn tập × luồng khóa nhiều dòng**: an toàn vì mỗi luồng này chỉ giữ 1 dòng `Users`, sau đó không chờ thêm dòng nào mà luồng kia giữ.
+- **Vào phòng × chốt thưởng**: cùng một phòng thì xếp hàng ở `Rooms`; khác phòng thì vào phòng chỉ chờ 1 dòng `Users` và không ai chờ `Rooms` mà nó giữ.
+- Rủi ro còn lại đã ghi trong `spec.md`: nộp bài ôn tập × xóa phòng, qua `Questions`/`PracticeSessions` chứ không qua `Users`.
 
 ### Xóa phòng
 ```
@@ -298,17 +321,23 @@ Mỗi mutation: test xanh → áp mutation → test nêu tên phải **đỏ đ�
 | M3 | Bỏ `FOR UPDATE` | Hai request chạy lệch nhau; CHECK `>= 0` chỉ chặn số âm, không chặn mất cập nhật; khóa `KEY SHARE` của FK không chặn lệnh cập nhật số dư | `AdjustCoins_WithoutRowLocks_LosesUpdate` và `AdjustXp_WithoutRowLocks_LosesUpdate` (barrier ép cả hai cùng đọc trước khi ghi): khi có mutation, bất biến bị phá |
 | M4 | Ghi nhật ký bằng context khác, ngoài transaction | Lỗi nghiệp vụ xảy ra trước khi ghi | `Write_FailsBeforeCommit_LeavesNoActionAndNoChange` (hook `BeforeCommit` ném lỗi sau `SaveChanges`) |
 | M5 | Bỏ kiểm tự nhắm mình | Giao diện ẩn nút; DB không chặn | `Self_LockCoinsXp_Returns409CannotTargetSelf` qua HTTP, cho cả ba thao tác |
-| M6 | Chỉ khóa dòng user đích | Cần đúng thời điểm mới deadlock | `CrossAdmins_TargetOnlyLock_Deadlocks` (barrier sau khi khóa, trước `SaveChanges`): khi có mutation phải thấy `40P01`. Tìm `PostgresException` trong cả chuỗi `InnerException` vì EF có thể bọc lỗi |
-| M7 | Bỏ bước kiểm RequestId sau khi khóa | Với chỉnh Xu/XP, unique index vẫn trả đúng 409 | `Lock_SameRequestId_ReturnsDuplicateRequest` (mutation trả `already_locked`) và `DeleteRoom_SameRequestId_ReturnsDuplicateRequest` (mutation trả 404) |
+| M6 | Chỉ khóa dòng user đích | Cần đúng thời điểm mới deadlock | `CrossAdmins_TargetOnlyLock_Deadlocks` (barrier sau khi khóa, trước `SaveChanges`) và `AdjustVsMatchSettlement_TargetOnlyLock_Deadlocks`: khi có mutation phải thấy `40P01` |
+| M7 | Bỏ bước kiểm RequestId sau khi khóa | Với chỉnh Xu/XP, unique index vẫn trả đúng 409 nếu bước nghiệp vụ đạt | `Lock_SameRequestId_ReturnsDuplicateRequest` (mutation trả `already_locked`), `SameRequestIdDifferentDelta_ReturnsDuplicateAndDoesNotApply` (lần gửi lại trừ quá số dư; mutation trả `insufficient_balance`) và `DeleteRoom_SameRequestId_ReturnsDuplicateRequest` (mutation trả 404) |
 | M8 | Bỏ bắt lỗi `23505` | Bước kiểm RequestId sau khi khóa chặn hết khi cùng admin | `DuplicateRequestId_TwoAdminsDifferentTargets_OneSucceedsOne409` (barrier `BeforeWrite`; mutation trả 500) |
 | M9 | Kiểm role trong controller thay cho policy | Với ít request, kết quả vẫn là 403 | `NonAdmin_61RequestsInOneMinute_All403No429` |
 | M10 | Thiếu claim `tv` thì bỏ qua so version | `LockedAt` vẫn chặn khi còn khóa | `TokenWithoutVersion_AfterLockThenUnlock_Returns401` |
 | M11 | Bỏ kiểm `LockedAt` khi xác thực | API khóa cũng tăng version nên token cũ vẫn bị chặn | `LockedAtSetBySqlOnly_Returns401` (chỉ đặt `LockedAt`, giữ nguyên version) |
 | M12 | Bỏ `EnsureActiveAsync` ở method host | Long Polling xác thực lại mỗi request; `JoinRoom` cũng có kiểm riêng | `Host_LockedAfterJoin_StartEndNextRejected` qua **WebSocket**, vào phòng **trước** khi khóa, kiểm riêng từng method |
-| M13 | Bỏ policy `HubAccess` | `JoinRoom` vẫn từ chối sau khi đã kết nối | `Connect_LockedOrStaleVersion_IsRejected`: `negotiate` phải trả 401 và `StartAsync` phải lỗi 401 |
+| M13 | Bỏ policy `HubAccess` | `JoinRoom` vẫn từ chối sau khi đã kết nối; nếu gộp một test, lỗi ở `negotiate` làm test dừng trước phần WebSocket | Hai test riêng: `Connect_LockedOrStaleVersion_NegotiateReturns401` và `Connect_LockedOrStaleVersion_WebSocketUpgradeReturns401` (`SkipNegotiation`, 401 ngay lúc upgrade) |
 | M14 | Bỏ kiểm khóa ở `SubmitAnswer` | `JoinRoom` chặn nếu vào **sau** khi khóa | `Player_LockedAfterJoin_SubmitRejected_GuestStillAccepted`: vào phòng **trước** khi khóa |
 | M15 | Kiểm trạng thái phòng trước khi lấy khóa | Chạy tuần tự thì vẫn đúng | `DeleteRoom_BecomesInProgressWhileWaiting_Returns409`: transaction khác giữ khóa phòng và đổi sang `InProgress`; chờ đến khi lệnh xóa thực sự bị chặn (kiểm bằng `pg_blocking_pids`) rồi mới commit |
 | M16 | Bỏ bước kiểm lại dòng admin sau khi khóa | Gửi lần lượt, hoặc gửi đồng thời mà không điều khiển thứ tự: request sau đã bị 401/403 ngay ở xác thực hoặc policy. 403 của policy không có `code` nên test phải kiểm đúng `admin_revoked` | `MutualLock_BothPastAuth_One204One403AdminRevoked`; `UserAction_AdminRevokedWhileWaiting_Returns403AdminRevoked`; `DeleteRoom_AdminRevokedWhileWaiting_Returns403AdminRevoked` (khi có mutation, request thành công) |
+| M17 | Bỏ guard `EnsureNotTracked` | Code hiện tại không track `User` trước khi khóa nên luồng thường vẫn đúng | `TrackedAdmin_ThrowsInsteadOfUsingStaleRole`, `TrackedTarget_ThrowsInsteadOfUsingStaleBalance` |
+| M18 | Cộng bằng `int` | Với số dư nhỏ thì không tràn; khi tràn, số âm vẫn bị từ chối nhưng sai mã (`insufficient_*`) | `Overflow_Returns409WithoutChange` kiểm đúng `amount_overflow` |
+| M19 | Kiểm trần bằng `Math.Abs` | Chỉ `int.MinValue` mới tràn khi đổi dấu | `InvalidDelta_Returns400` có `int.MinValue` |
+| M20 | Chốt thưởng khóa `Users` theo `Id` giảm dần | Cần đúng thời điểm mới deadlock | `AdjustVsMatchSettlementContainingAdminAndTarget_NoDeadlockAndKeepsInvariant` |
+
+**Cách đếm `40P01`**: `DeadlockCounter` nghe `AppDomain.FirstChanceException`. Câu `SELECT … FOR UPDATE` nhiều dòng khóa dần từng dòng, nên `40P01` có thể nổ lúc đọc kết quả (`NpgsqlDataReader.Read`). `DbCommandInterceptor.CommandFailed` không thấy lỗi này, vì vậy bộ đếm cũ ở đợt 4 có thể báo 0 dù có deadlock. Test đối chứng cố tình tạo deadlock để kiểm chính bộ đếm.
 
 **Cách dựng test M16 qua HTTP, không phụ thuộc may rủi về thời gian**
 1. Test mở transaction riêng và khóa các dòng cần thiết: cả hai admin (khóa lẫn nhau) hoặc dòng admin (bị thu quyền).

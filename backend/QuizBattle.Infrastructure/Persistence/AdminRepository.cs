@@ -51,9 +51,11 @@ public sealed class AdminRepository(AppDbContext db) : IAdminRepository
         return new PagedResult<AdminUserDto>(items, page, pageSize, totalCount);
     }
 
-    public async Task ExecuteOnUserAsync(
-        AdminActor actor, Guid targetUserId, Guid requestId, Func<User, AdminAction> work, CancellationToken cancellationToken)
+    public async Task<User> ExecuteOnUserAsync(
+        AdminActor actor, Guid targetUserId, Guid requestId, Func<User, AdminUserChange> work, CancellationToken cancellationToken)
     {
+        EnsureNotTracked(actor.UserId, targetUserId);
+
         // READ COMMITTED tường minh: câu kiểm RequestId chạy sau khi hết chờ khóa phải thấy dòng mà request trước vừa commit.
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
 
@@ -68,7 +70,17 @@ public sealed class AdminRepository(AppDbContext db) : IAdminRepository
 
         var target = users.SingleOrDefault(u => u.Id == targetUserId)
             ?? throw new NotFoundException("Không tìm thấy tài khoản.", "user_not_found");
-        db.AdminActions.Add(work(target)); // work ném exception -> rollback khi transaction Dispose, không lưu gì
+        var change = work(target); // ném exception -> rollback khi transaction Dispose, không lưu gì
+        db.AdminActions.Add(change.Action);
+        if (change.CoinTransaction is not null)
+        {
+            db.CoinTransactions.Add(change.CoinTransaction);
+        }
+
+        if (change.XpAdjustment is not null)
+        {
+            db.XpAdjustments.Add(change.XpAdjustment);
+        }
 
         if (BeforeWrite is { } beforeWrite)
         {
@@ -77,7 +89,7 @@ public sealed class AdminRepository(AppDbContext db) : IAdminRepository
 
         try
         {
-            await db.SaveChangesAsync(cancellationToken); // thay đổi của tài khoản và dòng nhật ký cùng một transaction
+            await db.SaveChangesAsync(cancellationToken); // tài khoản, nhật ký và dòng sổ cái cùng một transaction
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_AdminActions_RequestId" })
         {
@@ -91,6 +103,7 @@ public sealed class AdminRepository(AppDbContext db) : IAdminRepository
         }
 
         await transaction.CommitAsync(cancellationToken);
+        return target;
     }
 
     public async Task<PagedResult<AdminActionDto>> GetActionsAsync(int page, int pageSize, CancellationToken cancellationToken)
@@ -110,6 +123,18 @@ public sealed class AdminRepository(AppDbContext db) : IAdminRepository
                 x.Action.TargetRoomCode, x.Action.Amount, x.Action.Note, x.Action.CreatedAt))
             .ToList();
         return new PagedResult<AdminActionDto>(items, page, pageSize, totalCount);
+    }
+
+    /// <summary>
+    /// Nếu DbContext đã theo dõi User từ trước, EF giữ giá trị CŨ dù câu FOR UPDATE đọc bản mới nhất. Khi đó kiểm quyền và
+    /// số dư đều sai mà không báo lỗi. Đây là lỗi lập trình nên dừng ngay (500) trước khi khóa hay ghi gì.
+    /// </summary>
+    private void EnsureNotTracked(Guid adminId, Guid targetId)
+    {
+        if (db.ChangeTracker.Entries<User>().Any(e => e.Entity.Id == adminId || e.Entity.Id == targetId))
+        {
+            throw new InvalidOperationException("User đã được DbContext theo dõi trước khi khóa dòng; dữ liệu đọc sau khi khóa sẽ là bản cũ.");
+        }
     }
 
     /// <summary>

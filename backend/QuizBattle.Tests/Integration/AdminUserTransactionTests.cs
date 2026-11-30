@@ -14,11 +14,13 @@ namespace QuizBattle.Tests.Integration;
 /// transaction, RequestId, thứ tự khóa. Đồng bộ bằng barrier/hook hoặc pg_blocking_pids, không chờ theo thời gian.
 /// </summary>
 [Collection(DatabaseCollection.Name)]
-public sealed class AdminUserTransactionTests(DatabaseFixture fixture, ITestOutputHelper output)
+public sealed class AdminUserTransactionTests(DatabaseFixture fixture, ITestOutputHelper output) : IDisposable
 {
     private const int Rounds = ConcurrencyTestSupport.Rounds;
 
     private readonly DeadlockCounter _deadlocks = new();
+
+    public void Dispose() => _deadlocks.Dispose();
 
     // ---- Nhật ký cùng transaction ----
 
@@ -31,7 +33,7 @@ public sealed class AdminUserTransactionTests(DatabaseFixture fixture, ITestOutp
             var requestId = Guid.NewGuid();
             var wroteBeforeFailing = false;
 
-            await using var db = ConcurrencyTestSupport.CreateContext(fixture, _deadlocks);
+            await using var db = fixture.CreateContext();
             var repository = new AdminRepository(db)
             {
                 BeforeCommit = async () =>
@@ -207,7 +209,7 @@ public sealed class AdminUserTransactionTests(DatabaseFixture fixture, ITestOutp
     /// <summary>Mỗi lần gọi dùng DbContext riêng, như một request riêng. Trả lỗi (nếu có) thay vì ném.</summary>
     private async Task<Exception?> TryAsync(User admin, User target, Guid requestId, Action<AdminRepository> configure, bool unlock = false)
     {
-        await using var db = ConcurrencyTestSupport.CreateContext(fixture, _deadlocks);
+        await using var db = fixture.CreateContext();
         var repository = new AdminRepository(db);
         configure(repository);
         try

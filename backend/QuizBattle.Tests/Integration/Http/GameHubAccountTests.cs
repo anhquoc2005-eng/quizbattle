@@ -40,15 +40,35 @@ public sealed class GameHubAccountTests(DatabaseFixture fixture) : HttpTestBase(
         Assert.False(client.HasPending(GameHubEvents.ERROR));
     }
 
+    /// <summary>Mỗi cách chỉ đổi một thứ; dòng đầu là khóa thật (như API khóa).</summary>
+    private static readonly (string Name, string Sql)[] AccountRejections =
+    [
+        ("khóa như API", "UPDATE \"Users\" SET \"LockedAt\" = now(), \"TokenVersion\" = \"TokenVersion\" + 1 WHERE \"Id\" = {0}"),
+        ("chỉ LockedAt", "UPDATE \"Users\" SET \"LockedAt\" = now() WHERE \"Id\" = {0}"),
+        ("chỉ TokenVersion", "UPDATE \"Users\" SET \"TokenVersion\" = \"TokenVersion\" + 1 WHERE \"Id\" = {0}"),
+        ("tài khoản đã xóa", "DELETE FROM \"Users\" WHERE \"Id\" = {0}"),
+    ];
+
+    // Đường của trình duyệt: gọi negotiate trước.
     [RequiresDatabaseFact]
-    public async Task Connect_LockedOrStaleVersion_IsRejected()
+    public async Task Connect_LockedOrStaleVersion_NegotiateReturns401()
     {
-        foreach (var (name, sql) in new[]
+        foreach (var (name, sql) in AccountRejections)
         {
-            ("chỉ LockedAt", "UPDATE \"Users\" SET \"LockedAt\" = now() WHERE \"Id\" = {0}"),
-            ("chỉ TokenVersion", "UPDATE \"Users\" SET \"TokenVersion\" = \"TokenVersion\" + 1 WHERE \"Id\" = {0}"),
-            ("tài khoản đã xóa", "DELETE FROM \"Users\" WHERE \"Id\" = {0}"),
-        })
+            var (hostId, token) = await CreateHostAsync();
+            Assert.Equal(HttpStatusCode.OK, await NegotiateAsync(token));
+
+            await ExecuteAsync(sql, hostId);
+
+            Assert.True(await NegotiateAsync(token) == HttpStatusCode.Unauthorized, $"{name}: negotiate đáng lẽ trả 401");
+        }
+    }
+
+    // Đường bỏ qua negotiate: chỉ có request nâng cấp WebSocket, nên test này không thể xanh nhờ negotiate.
+    [RequiresDatabaseFact]
+    public async Task Connect_LockedOrStaleVersion_WebSocketUpgradeReturns401()
+    {
+        foreach (var (name, sql) in AccountRejections)
         {
             var (hostId, token) = await CreateHostAsync();
             await using (await HubTestClient.ConnectAsync(Factory, token))
@@ -56,12 +76,8 @@ public sealed class GameHubAccountTests(DatabaseFixture fixture) : HttpTestBase(
                 // Trước khi đổi trạng thái thì kết nối được.
             }
 
-            Assert.Equal(HttpStatusCode.OK, await NegotiateAsync(token));
-
             await ExecuteAsync(sql, hostId);
 
-            // Trình duyệt gọi negotiate trước nên thấy 401 ở đây; client WebSocket của test bị từ chối ngay ở bước bắt tay.
-            Assert.True(await NegotiateAsync(token) == HttpStatusCode.Unauthorized, $"{name}: negotiate đáng lẽ trả 401");
             var error = await Record.ExceptionAsync(() => HubTestClient.ConnectAsync(Factory, token));
             Assert.True(error is not null, $"{name}: StartAsync đáng lẽ thất bại");
             Assert.Contains("status code: 401", error.ToString());

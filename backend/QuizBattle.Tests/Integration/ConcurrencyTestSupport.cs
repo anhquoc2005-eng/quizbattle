@@ -1,43 +1,36 @@
-using System.Data.Common;
+using System.Collections.Concurrent;
 using System.Diagnostics;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
+using System.Runtime.ExceptionServices;
 using Npgsql;
-using QuizBattle.Infrastructure.Persistence;
 
 namespace QuizBattle.Tests.Integration;
 
 /// <summary>
-/// Đếm lỗi deadlock (40P01) ngay tại lệnh SQL, nên không bỏ sót lỗi bị EF bọc lại, bị bắt hay bị API đổi thành 500.
-/// Test CrossAdmins_TargetOnlyLock_Deadlocks chứng minh bộ đếm này thật sự bắt được deadlock.
+/// Đếm lỗi deadlock (40P01) ngay khi Npgsql ném ra trong tiến trình test, kể cả lỗi bị EF bọc lại, bị bắt hay bị API (chạy
+/// cùng tiến trình) đổi thành 500. Không dùng DbCommandInterceptor.CommandFailed: SELECT ... FOR UPDATE nhiều dòng khóa dần
+/// từng dòng nên lỗi nổ khi ĐỌC dòng kế tiếp, lúc đó interceptor không được gọi. Các test *_Deadlocks chứng minh bộ đếm bắt
+/// được cả hai kiểu. Mọi test dùng DB nằm chung một collection (chạy lần lượt) nên không đếm nhầm của test khác.
 /// </summary>
-public sealed class DeadlockCounter : DbCommandInterceptor
+public sealed class DeadlockCounter : IDisposable
 {
-    private int _count;
+    // Một lỗi có thể được ném lại nhiều lần khi đi qua các hàm async: chỉ đếm một lần cho mỗi đối tượng.
+    private readonly ConcurrentDictionary<PostgresException, byte> _seen = new(ReferenceEqualityComparer.Instance);
 
-    public int Count => Volatile.Read(ref _count);
+    public DeadlockCounter() => AppDomain.CurrentDomain.FirstChanceException += Record;
 
-    public override Task CommandFailedAsync(DbCommand command, CommandErrorEventData eventData, CancellationToken cancellationToken = default)
-    {
-        Record(eventData.Exception);
-        return base.CommandFailedAsync(command, eventData, cancellationToken);
-    }
+    public int Count => _seen.Count;
 
-    public override void CommandFailed(DbCommand command, CommandErrorEventData eventData)
-    {
-        Record(eventData.Exception);
-        base.CommandFailed(command, eventData);
-    }
+    public void Dispose() => AppDomain.CurrentDomain.FirstChanceException -= Record;
 
     /// <summary>Gọi TRƯỚC khi kiểm kết quả của vòng, để deadlock báo ra đúng là deadlock chứ không phải "sai mã lỗi".</summary>
     public void AssertNone(int round) =>
         Assert.True(Count == 0, $"Vòng {round + 1}: có {Count} lỗi deadlock 40P01");
 
-    private void Record(Exception exception)
+    private void Record(object? sender, FirstChanceExceptionEventArgs args)
     {
-        if (exception is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected })
+        if (args.Exception is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected } deadlock)
         {
-            Interlocked.Increment(ref _count);
+            _seen.TryAdd(deadlock, 0);
         }
     }
 }
@@ -48,9 +41,6 @@ public static class ConcurrencyTestSupport
     public const int Rounds = 20;
 
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
-
-    public static AppDbContext CreateContext(DatabaseFixture fixture, DeadlockCounter deadlocks) =>
-        new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(fixture.ConnectionString).AddInterceptors(deadlocks).Options);
 
     /// <summary>Hook chờ đủ các bên cùng tới điểm hẹn; quá hạn thì ném lỗi chứ không treo test.</summary>
     public static Func<Task> MeetAt(Barrier barrier) => () =>
@@ -98,7 +88,12 @@ public sealed class UserRowHolder : IAsyncDisposable
     /// Chờ tới khi có đủ số kết nối đang bị chặn bởi transaction này, tính cả chặn gián tiếp: request thứ hai thường chờ
     /// request thứ nhất chứ không chờ thẳng transaction này. Hỏi Postgres liên tục, không ngủ một khoảng cố định.
     /// </summary>
-    public async Task WaitUntilBlockingAsync(int expected, params Task[] mustStillBeRunning)
+    public Task WaitUntilBlockingAsync(int expected, params Task[] mustStillBeRunning) =>
+        WaitUntilBlockedByAsync(_observer, _connection.ProcessID, expected, mustStillBeRunning);
+
+    /// <summary>Như <see cref="WaitUntilBlockingAsync"/> nhưng bên giữ khóa là backend bất kỳ (theo PID).</summary>
+    public static async Task WaitUntilBlockedByAsync(
+        NpgsqlConnection observer, int holderPid, int expected, params Task[] mustStillBeRunning)
     {
         const string sql = """
             WITH RECURSIVE blocked(pid) AS (
@@ -114,8 +109,8 @@ public sealed class UserRowHolder : IAsyncDisposable
         long blocked = 0;
         while (elapsed.Elapsed < Timeout)
         {
-            await using var command = new NpgsqlCommand(sql, _observer);
-            command.Parameters.AddWithValue("holder", _connection.ProcessID);
+            await using var command = new NpgsqlCommand(sql, observer);
+            command.Parameters.AddWithValue("holder", holderPid);
             blocked = (long)(await command.ExecuteScalarAsync())!;
             if (blocked >= expected)
             {

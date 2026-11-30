@@ -74,7 +74,7 @@ Tách hai lần push: **4a** (T022 và phần Danh sách của T025), **4b** (ph
   - Khóa/mở khóa: `LockUnlock_Anonymous401_User403_Admin204`; `Lock_OldTokenRejectedOnNextRequest`; `Unlock_KeepsVersion_OldTokenStillRejected`; `Lock_AnotherAdmin_Succeeds`; `Lock_Self_Returns409CannotTargetSelf`; `Lock_AlreadyLockedOrUnlock_NotLocked_Returns409WithoutActionOrVersionChange`; `LockUnlock_UnknownUser_Returns404`; `LockUnlock_MissingOrEmptyRequestId_Returns400`; `LockUnlock_Success_WritesOneAction`. (QĐ2, QĐ3b, QĐ4, QĐ5, C8)
 - [x] T026 Test `Integration/AdminUserTransactionTests.cs`: `Write_FailsBeforeCommit_LeavesNoActionAndNoChange`; `Lock_SameRequestId_ReturnsDuplicateRequest` (tuần tự) và `Lock_SameRequestIdConcurrently_OneAppliedOneDuplicateRequest` (đồng thời): một dòng nhật ký, version tăng đúng một lần; `DuplicateRequestId_TwoAdminsDifferentTargets_OneSucceedsOne409` (bên thua không đổi dữ liệu); `FailedRequest_DoesNotConsumeRequestId`; `CrossAdmins_ManyRounds_NoDeadlock` (gọi repository trực tiếp, không qua xác thực; mỗi vòng đặt lại trạng thái, đúng một bên thành công, bên kia `admin_revoked`); `CrossAdmins_TargetOnlyLock_Deadlocks`.
   - Kiểm lại quyền, qua HTTP và dựng theo `plan.md` (M16): `MutualLock_BothPastAuth_One204One403AdminRevoked` (đúng một bên bị khóa, một dòng nhật ký, không có `40P01`); `UserAction_AdminRevokedWhileWaiting_Returns403AdminRevoked` (ba trường hợp: thu quyền, đặt `LockedAt`, chỉ đổi version; không đổi dữ liệu, không có nhật ký); thêm `UserAction_AdminRevokedWhileWaitingOnTargetRow_Returns403AdminRevoked`: request chờ ở dòng **đích** với snapshot cũ, quyền bị thu ở dòng admin, câu khóa vẫn phải đọc bản mới nhất. (QĐ1, QĐ4, C9, Đ1)
-  - Số vòng và số lần `40P01` ở bản không mutation (đếm ngay tại lệnh SQL bằng `DeadlockCounter`; không dùng `Task.Delay`):
+  - Số vòng và số lần `40P01` ở bản không mutation (**đính chính ở đợt 6**: bộ đếm ban đầu chỉ bắt lỗi lúc gửi lệnh SQL nên có thể bỏ sót `40P01` xảy ra lúc đọc dòng, và số 0 báo khi đó chưa đủ tin cậy. Bảng này là số **đo lại** bằng `DeadlockCounter` mới, vẫn là 0; không dùng `Task.Delay`):
 
     | Test | Số vòng | `40P01` |
     |---|---|---|
@@ -106,28 +106,57 @@ Tách hai lần push: **4a** (T022 và phần Danh sách của T025), **4b** (ph
 - [x] T031 Hub gọi `EnsureActiveAsync` ở `JoinRoom` (host), `StartGame`, `EndQuestion`, `NextQuestion`; đọc `tv` bằng cùng hàm với REST. Lỗi phân biệt được: `AccountRejectedException` → filter gửi `Error/unauthorized` rồi ném `HubException("ACCOUNT_REJECTED")`; ghi quy ước vào `CLAUDE.md`. (QĐ2, C1, Đ2)
 - [x] T032 `JoinAsPlayerAsync` kiểm `snapshot.Users`. `SubmitAnswerSnapshot` thêm `IsAccountLocked`, chỉ truy vấn khi có `UserId`; cập nhật `FakeGameRepository`. Unit test trong `GameServiceTests`: `SubmitAnswer_LockedAccount_ThrowsAccountRejected`; `JoinAsPlayer_LockedAccount_ThrowsAccountRejected`; test tích hợp `SubmitAnswerSnapshot_OnlyAccountPlayersQueryUsers` (khách: 0 truy vấn `Users`, người có tài khoản: đúng 1). (QĐ2, C2)
 - [x] T033 Test `Http/GameHubAccountTests.cs` (lớp hỗ trợ `HubTestClient.cs` ép `WebSockets` + `SkipNegotiation`; mọi lần bị từ chối đều so khớp **toàn bộ** chuỗi `HubException` và cả sự kiện `Error`):
-  - Kết nối: `Connect_ActiveHost_CanJoinAndStart` (đối chứng); `Connect_LockedOrStaleVersion_IsRejected` (`StartAsync` lỗi 401, kiểm riêng từng trường hợp); `Connect_Anonymous_Accepted`; `Connect_ExpiredToken_KeepsCurrentBehavior` (kết nối được, `JoinRoom` báo `unauthorized`).
+  - Kết nối: `Connect_ActiveHost_CanJoinAndStart` (đối chứng); `Connect_LockedOrStaleVersion_NegotiateReturns401` và `Connect_LockedOrStaleVersion_WebSocketUpgradeReturns401` (tách từ một test ở đợt 6; mỗi test thử đủ bốn cách: khóa như API, chỉ `LockedAt`, chỉ `TokenVersion`, tài khoản đã xóa); `Connect_Anonymous_Accepted`; `Connect_ExpiredToken_KeepsCurrentBehavior` (kết nối được, `JoinRoom` báo `unauthorized`).
   - Chủ phòng: `Host_LockedAfterConnect_JoinRoomRejected`; `Host_LockedAfterJoin_StartEndNextRejected` (mỗi method một trường hợp, phòng ở đúng trạng thái để method đó đáng lẽ thành công; trạng thái phòng không đổi); `Host_LockedThenUnlocked_OldConnectionStillRejected`; `Host_LockedMidMatch_TimerStillAdvancesQuestionsAndFinishesMatch` (chốt hành vi: timer thật vẫn tự chuyển câu và kết thúc trận).
   - Người chơi: `Player_LockedAfterJoin_SubmitRejected_GuestStillAccepted` (không tạo dòng `Answers` cho người bị khóa); `Player_Locked_RejoinRejected`; `Player_Unlocked_SessionWorksAgain`. (QĐ2, C1, C2, C5)
 - [x] T034 Test `LockedPlayer_MatchFinishes_StillReceivesRewardAndInvariantHolds` trong `RewardSettlementTests.cs`, khóa hành vi đã ghi ở Hạn chế. (C2)
 - [x] T035 Chạy mutation **M12** (lần lượt từng method), **M13**, **M14**. (QĐ2, C1, C2, C5)
   - Kết quả (mỗi lần chạy 15 test; gốc và sau khi khôi phục đều 15/15 xanh, mã băm file khớp):
     - **M12** theo từng method, lần nào test của method đó cũng đỏ vì không có `HubException`: `JoinRoom` → `Host_LockedAfterConnect` (`Connect_ExpiredToken` cũng đỏ, là tác dụng phụ của mutation); `StartGame` → `Host_LockedAfterJoin` và `Host_LockedThenUnlocked`; `EndQuestion` → `Host_LockedAfterJoin` và `Host_LockedMidMatch`; `NextQuestion` → chỉ `Host_LockedAfterJoin`.
-    - **M13**: chỉ đỏ `Connect_LockedOrStaleVersion`, dừng ở bước `negotiate` (không trả 401) nên lần chạy này chưa tới phần kiểm `StartAsync`.
+    - **M13**: chỉ đỏ `Connect_LockedOrStaleVersion`, dừng ở bước `negotiate` (không trả 401) nên lần chạy này chưa tới phần kiểm `StartAsync`. **Chạy lại ở đợt 6** sau khi tách test: đỏ cả hai, `negotiate` không trả 401 và `StartAsync` qua WebSocket (`SkipNegotiation`) kết nối được.
     - **M14** (`SubmitAnswer`): đỏ `Player_LockedAfterJoin` và 1 unit test.
     - **M14b** (thêm; người chơi `JoinRoom`): đỏ `Player_Locked_RejoinRejected` và 1 unit test.
     - **Không ném `HubException`** (thêm): đỏ 7 test, gồm mọi test hub kiểm việc bị từ chối sau khi đã kết nối.
-- [ ] T036 **Checkpoint**: commit `feat: chặn tài khoản bị khóa trong SignalR`, push, CI xanh.
+- [x] T036 **Checkpoint**: commit `feat: chặn tài khoản bị khóa trong SignalR`, push, CI xanh.
+  - CI xanh trên `1c75fcb`; 753/753 test xanh, 0 bỏ qua (chạy trên máy).
 
 ## Đợt 6: Chỉnh Xu và XP
 
-- [ ] T037 Service và endpoint chỉnh Xu/XP dùng khung T023: kiểm `delta`, ghi chú, tự nhắm mình, số âm và `amount_overflow`; tạo `CoinTransaction` hoặc `XpAdjustment` gắn `AdminActionId`. Làm cùng việc treo về `User` đã được track (mục "Việc treo"). (QĐ3d, QĐ4, C7)
-- [ ] T038 Test `Http/AdminAdjustmentHttpTests.cs`: `CoinsAndXp_Anonymous401_User403_Admin200`; `Self_LockCoinsXp_Returns409CannotTargetSelf`; `InvalidDelta_Returns400` (thiếu, 0, ±10001); `BoundaryDelta_PlusMinus10000_Accepted`; `InvalidNote_Returns400` (thiếu, 2 hoặc 201 ký tự, toàn khoảng trắng); `BoundaryNote_3And200_AcceptedAndTrimmed`; `MissingOrEmptyRequestId_Returns400`; `UnknownUser_Returns404`; `CoinsBelowZero_Returns409WithoutChangeOrAction`; `XpBelowZero_Returns409WithoutChangeOrAction`; `AdjustToExactlyZero_Succeeds`; `Overflow_Returns409WithoutChange`; `Success_WritesOneLedgerRowLinkedToOneAction`; `XpDecrease_LowersLevel_AndZeroXpLeavesLeaderboard`. (QĐ3d, QĐ4, QĐ5, C7)
-- [ ] T039 Test `Integration/AdminAdjustmentConcurrencyTests.cs`, test nào cũng gọi `XpInvariant`:
+- [x] T037 Service và endpoint chỉnh Xu/XP dùng khung T023: kiểm `delta`, ghi chú, tự nhắm mình, số âm và `amount_overflow`; tạo `CoinTransaction` hoặc `XpAdjustment` gắn `AdminActionId`. Làm cùng việc treo về `User` đã được track (mục "Việc treo"). (QĐ3d, QĐ4, C7)
+- [x] T038 Test `Http/AdminAdjustmentHttpTests.cs`: `CoinsAndXp_Anonymous401_User403_Admin200`; `Self_LockCoinsXp_Returns409CannotTargetSelf`; `InvalidDelta_Returns400` (thiếu, 0, ±10001, `int.MaxValue`, `int.MinValue`, `int.MinValue + 1`); `BoundaryDelta_PlusMinus10000_Accepted`; `InvalidNote_Returns400` (thiếu, 2 hoặc 201 ký tự, toàn khoảng trắng, có ký tự NUL); `BoundaryNote_3And200_AcceptedAndTrimmed`; `MissingOrEmptyRequestId_Returns400`; `UnknownUser_Returns404`; `CoinsBelowZero_Returns409WithoutChangeOrAction`; `XpBelowZero_Returns409WithoutChangeOrAction`; `AdjustToExactlyZero_Succeeds`; `Overflow_Returns409WithoutChange` (cả trường hợp chạm đúng `int.MaxValue` thì thành công); `Success_WritesOneLedgerRowLinkedToOneAction`; `XpDecrease_LowersLevel_AndZeroXpLeavesLeaderboard`. (QĐ3d, QĐ4, QĐ5, C7)
+- [x] T039 Test `Integration/AdminAdjustmentTransactionTests.cs`. Sau **mỗi vòng**, kiểm cả bất biến Xu và bất biến XP ba nguồn bằng `XpInvariant`:
   - Hai request: `TwoCoinDebits_OnlyOneFits_OneSucceedsOne409`; `TwoXpDebits_OnlyOneFits_OneSucceedsOne409`; `TwoCredits_NoLostUpdate` (Xu và XP).
   - Gửi trùng: `SameRequestId_Concurrent_OneAppliedOneDuplicateRequest` (Xu và XP); `SameRequestIdDifferentDelta_ReturnsDuplicateAndDoesNotApply`.
-  - Với luồng khác: `AdjustVsShopPurchase_KeepsInvariant`; `AdjustVsPracticeSubmit_KeepsInvariant`; `AdjustVsMatchSettlementContainingAdminAndTarget_NoDeadlockAndKeepsInvariant` (nhiều vòng). (QĐ3d, C9)
-- [ ] T040 Test độ nhạy `AdminAdjustmentSensitivityTests.cs` cho **M3**: `AdjustCoins_WithoutRowLocks_LosesUpdate` và `AdjustXp_WithoutRowLocks_LosesUpdate`. Chạy **M5** cho Xu và XP. Chạy lại **M4** với cả hai loại chỉnh số dư. (QĐ3d, QĐ4)
+  - Với luồng khác: `AdjustVsShopPurchase_KeepsInvariant`; `AdjustVsPracticeSubmit_KeepsInvariant`; `AdjustVsMatchSettlementContainingAdminAndTarget_NoDeadlockAndKeepsInvariant` (cặp nguy hiểm nhất). (QĐ3d, C9)
+  - Guard `User` đã track: `TrackedAdmin_ThrowsInsteadOfUsingStaleRole`; `TrackedTarget_ThrowsInsteadOfUsingStaleBalance`; `TrackedUnrelatedUser_IsAllowed`.
+  - Số vòng và số lần `40P01` ở bản không mutation (không dùng `Task.Delay`):
+
+    | Test | Số vòng | `40P01` |
+    |---|---|---|
+    | `TwoCoinDebits…` | 20 | 0 |
+    | `TwoXpDebits…` | 20 | 0 |
+    | `TwoCredits_NoLostUpdate` | 60 (3 cặp loại × 20) | 0 |
+    | `TwoAdminsAdjustEachOther_BothSucceed` | 20 | 0 |
+    | `SameRequestId_Concurrent…` | 40 (Xu, XP × 20) | 0 |
+    | `AdjustVsShopPurchase…` | 20 | 0 |
+    | `AdjustVsPracticeSubmit…` | 20 | 0 |
+    | `AdjustVsMatchSettlementContainingAdminAndTarget…` | 40 (đủ 2 thứ tự `Id` × Xu/XP × 2 cách giữ khóa) | 0 |
+
+    Đối chứng: `AdjustVsMatchSettlement_TargetOnlyLock_Deadlocks` cố tình tạo deadlock trong 1 vòng và đếm được đúng 1 lỗi `40P01`. Chính test này làm lộ lỗi của bộ đếm cũ; chi tiết ở `plan.md`, mục Mutation.
+- [x] T040 Test độ nhạy cho **M3** (chung file với T039): `AdjustCoins_WithoutRowLocks_LosesUpdate` và `AdjustXp_WithoutRowLocks_LosesUpdate`. Chạy **M5** cho Xu và XP. Chạy lại **M4** với cả hai loại chỉnh số dư. Thêm `Write_FailsBeforeCommit_LeavesNoActionLedgerOrChange`; chạy thêm M6, M7, M13 và M17–M20. (QĐ3d, QĐ4)
+  - Kết quả (mỗi lần chạy 42 test; gốc và sau khi khôi phục đều 42/42 xanh, mã băm file khớp). Lần đầu M4b không chạy do lỗi script (đoạn thay thế chứa lại dòng cần tìm); đã đổi thứ tự sửa và chạy lại riêng M4b.
+    - **M3**: 7 test đỏ. `TwoCredits` và `AdjustVsPracticeSubmit` lệch bất biến; hai test `Two…Debits` và `AdjustVsShopPurchase` có cả hai bên cùng thành công; chốt thưởng báo `40P01` ở vòng 6. Test đối chứng chốt thưởng đỏ là tác dụng phụ (không còn khóa nên không tạo được deadlock). Hai test `*_WithoutRowLocks_LosesUpdate` tự tắt khóa nên vẫn xanh; chúng xác nhận số dư thấp hơn tổng sổ cái (30).
+    - **M4a** (nhật ký commit trước): `Write_FailsBeforeCommit` còn 1 dòng nhật ký, là lý do cần thấy. Bảy test khác đỏ vì mutation nhả khóa sớm rồi ghi lại giá trị cũ.
+    - **M4b** (nhật ký ghi sau khi commit): 22 test đỏ vì dòng sổ cái vi phạm FK `AdminActionId` (`23503`) hoặc do hệ quả của lỗi đó. **FK che lỗi này**: dữ liệu không thể commit khi chưa có nhật ký, nên mutation không chứng minh được bằng số dòng nhật ký.
+    - **M5** (Xu/XP): chỉ đỏ `Self_LockCoinsXp` (200 thay vì 409).
+    - **M6**: `TwoAdminsAdjustEachOther` và cặp chốt thưởng báo `40P01` ngay vòng 1.
+    - **M7**: chỉ đỏ `SameRequestIdDifferentDelta` (`insufficient_balance` thay vì `duplicate_request`). `SameRequestId_Concurrent` vẫn xanh vì unique index che.
+    - **M13**: xem T035.
+    - **M17** (bỏ guard): đỏ `TrackedAdmin` và `TrackedTarget` (không ném lỗi).
+    - **M18** (cộng bằng `int`): chỉ đỏ `Overflow` (`insufficient_balance` thay vì `amount_overflow`).
+    - **M19** (`Math.Abs`): chỉ đỏ `InvalidDelta` (`int.MinValue` trả 500).
+    - **M20** (chốt thưởng khóa ngược `Id`): cặp chốt thưởng báo `40P01` ở vòng 2. Test đối chứng đỏ là tác dụng phụ (kịch bản deadlock của nó dựa vào thứ tự `Id` tăng dần).
+  - Trên code cuối: backend 784/784, frontend 471/471, 0 bỏ qua (chạy trên máy).
 - [ ] T041 **Checkpoint**: commit `feat: chỉnh Xu và XP có nhật ký, chống gửi trùng`, push, CI xanh.
 
 ## Đợt 7: Tra cứu và xóa phòng
@@ -173,7 +202,7 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 
 ## Việc treo
 
-- [ ] **Làm ở đợt 6**: `ExecuteOnUserAsync` dùng `FromSql ... FOR UPDATE` trên `DbContext` có tracking. Nếu `User` liên quan đã được track trước đó trong cùng request, EF giữ giá trị của bản **cũ** dù câu SQL đọc bản mới, nên bước kiểm `admin_revoked` (và cả số dư) có thể sai. Đợt 6 chọn một trong hai:
+- [x] **Đã làm ở đợt 6, chọn guard** (`EnsureNotTracked`, test ở T039, mutation M17): `ExecuteOnUserAsync` dùng `FromSql ... FOR UPDATE` trên `DbContext` có tracking. Nếu `User` liên quan đã được track trước đó trong cùng request, EF giữ giá trị của bản **cũ** dù câu SQL đọc bản mới, nên bước kiểm `admin_revoked` (và cả số dư) có thể sai. Đợt 6 chọn một trong hai:
   - Thêm guard: trước khi khóa, ném lỗi nếu `ChangeTracker` đã có `User` với Id của admin hoặc của người bị tác động; kèm test.
   - Hoặc chứng minh không đường nào track `User` trước khi khóa.
 - [ ] **Xem lại ở đợt 8**: `OnTokenValidated` truyền `HttpContext.RequestAborted` vào `GetAccessAsync`. Client hủy request đúng lúc truy vấn đang chạy có thể làm ném `OperationCanceledException`, rồi bị `GlobalExceptionHandler` ghi log như lỗi 500. Không ảnh hưởng người dùng (họ đã rời đi), nhưng làm nhiễu log và cảnh báo lỗi. Khi xem lại: tái hiện trước, rồi chọn cách xử lý không che lỗi DB thật.
@@ -261,9 +290,13 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 | M10 | Thiếu `tv` thì bỏ qua so version | T013 | T012 `TokenWithoutVersion_AfterLockThenUnlock_Returns401` |
 | M11 | Bỏ kiểm `LockedAt` | T013 | T012 `LockedAtSetBySqlOnly_Returns401` |
 | M12 | Bỏ kiểm ở method host | T035 | T033 `Host_LockedAfterJoin_StartEndNextRejected` |
-| M13 | Bỏ policy `HubAccess` | T035 | T033 `Connect_LockedOrStaleVersion_IsRejected` |
+| M13 | Bỏ policy `HubAccess` | T035, T040 | T033 `Connect_LockedOrStaleVersion_NegotiateReturns401` và `…_WebSocketUpgradeReturns401` |
 | M14 | Bỏ kiểm ở `SubmitAnswer` | T035 | T033 `Player_LockedAfterJoin_SubmitRejected…` |
 | M15 | Kiểm trạng thái phòng trước khi khóa | T047 | T046 `DeleteRoom_BecomesInProgressWhileWaiting…` |
 | M16 | Bỏ bước kiểm lại dòng admin sau khi khóa | T027, T047 | T026 `MutualLock_BothPastAuth…`, `UserAction_AdminRevokedWhileWaiting…`; T046 `DeleteRoom_AdminRevokedWhileWaiting…` |
+| M17 | Bỏ guard `User` đã track | T040 | T039 `TrackedAdmin…`, `TrackedTarget…` |
+| M18 | Cộng bằng `int` | T040 | T038 `Overflow_Returns409WithoutChange` |
+| M19 | Kiểm trần bằng `Math.Abs` | T040 | T038 `InvalidDelta_Returns400` |
+| M20 | Chốt thưởng khóa `Users` ngược thứ tự `Id` | T040 | T039 `AdjustVsMatchSettlementContainingAdminAndTarget…` |
 
 Lớp có thể che từng mutation và cách test tránh bị che: xem bảng Mutation trong [plan.md](./plan.md). M3 và M6 dùng cờ `internal`: test độ nhạy **xanh** khi quan sát được lỗi do mutation gây ra. Các mutation khác sửa code tạm: test phải **đỏ**.

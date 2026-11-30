@@ -1,4 +1,5 @@
 using QuizBattle.Application.Common;
+using QuizBattle.Domain;
 using QuizBattle.Domain.Entities;
 using QuizBattle.Domain.Enums;
 
@@ -8,6 +9,9 @@ public sealed class AdminService(IAdminRepository adminRepository, TimeProvider 
 {
     public const int MaxPageSize = 50;
     public const int MaxSearchLength = 100;
+    public const int MaxAdjustment = 10_000;
+    public const int MinNoteLength = 3;
+    public const int MaxNoteLength = 200;
 
     public Task<PagedResult<AdminUserDto>> GetUsersAsync(string? search, int page, int pageSize, CancellationToken cancellationToken)
     {
@@ -38,7 +42,7 @@ public sealed class AdminService(IAdminRepository adminRepository, TimeProvider 
             var now = timeProvider.GetUtcNow();
             user.LockedAt = now;
             user.TokenVersion++;
-            return NewUserAction(actor, requestId, AdminActionType.LockUser, user.Id, now);
+            return new AdminUserChange(NewUserAction(actor, requestId, AdminActionType.LockUser, user.Id, now));
         }, cancellationToken);
     }
 
@@ -55,8 +59,53 @@ public sealed class AdminService(IAdminRepository adminRepository, TimeProvider 
             }
 
             user.LockedAt = null;
-            return NewUserAction(actor, requestId, AdminActionType.UnlockUser, user.Id, timeProvider.GetUtcNow());
+            return new AdminUserChange(NewUserAction(actor, requestId, AdminActionType.UnlockUser, user.Id, timeProvider.GetUtcNow()));
         }, cancellationToken);
+    }
+
+    public async Task<CoinAdjustmentResult> AdjustCoinsAsync(
+        AdminActor actor, Guid targetUserId, AdminAdjustmentRequest request, CancellationToken cancellationToken)
+    {
+        var (requestId, delta, note) = ValidateAdjustment(actor, targetUserId, request);
+
+        var updated = await adminRepository.ExecuteOnUserAsync(actor, targetUserId, requestId, user =>
+        {
+            user.CoinBalance = ApplyDelta(user.CoinBalance, delta, "Người dùng không đủ Xu để trừ.", "insufficient_balance");
+            var action = NewAdjustmentAction(actor, requestId, AdminActionType.AdjustCoins, user.Id, delta, note);
+            return new AdminUserChange(action, CoinTransaction: new CoinTransaction
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                Amount = delta,
+                Reason = CoinTransactionReason.AdminAdjustment,
+                AdminActionId = action.Id,
+                CreatedAt = action.CreatedAt,
+            });
+        }, cancellationToken);
+
+        return new CoinAdjustmentResult(updated.CoinBalance);
+    }
+
+    public async Task<XpAdjustmentResult> AdjustXpAsync(
+        AdminActor actor, Guid targetUserId, AdminAdjustmentRequest request, CancellationToken cancellationToken)
+    {
+        var (requestId, delta, note) = ValidateAdjustment(actor, targetUserId, request);
+
+        var updated = await adminRepository.ExecuteOnUserAsync(actor, targetUserId, requestId, user =>
+        {
+            user.TotalXp = ApplyDelta(user.TotalXp, delta, "Người dùng không đủ XP để trừ.", "insufficient_xp");
+            var action = NewAdjustmentAction(actor, requestId, AdminActionType.AdjustXp, user.Id, delta, note);
+            return new AdminUserChange(action, XpAdjustment: new XpAdjustment
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                Delta = delta,
+                AdminActionId = action.Id,
+                CreatedAt = action.CreatedAt,
+            });
+        }, cancellationToken);
+
+        return new XpAdjustmentResult(updated.TotalXp, LevelCalculator.FromXp(updated.TotalXp));
     }
 
     public Task<PagedResult<AdminActionDto>> GetActionsAsync(int page, int pageSize, CancellationToken cancellationToken)
@@ -76,6 +125,47 @@ public sealed class AdminService(IAdminRepository adminRepository, TimeProvider 
         {
             throw new ConflictException("Không thể thực hiện thao tác này với chính mình.", "cannot_target_self");
         }
+    }
+
+    private static (Guid RequestId, int Delta, string Note) ValidateAdjustment(
+        AdminActor actor, Guid targetUserId, AdminAdjustmentRequest request)
+    {
+        var requestId = RequireRequestId(request.RequestId);
+
+        // So thẳng hai biên, không dùng Math.Abs: Math.Abs(int.MinValue) ném OverflowException và thành lỗi 500.
+        if (request.Delta is not { } delta || delta is 0 or < -MaxAdjustment or > MaxAdjustment)
+        {
+            throw new RequestValidationException("delta", $"Số lượng phải khác 0 và trong khoảng từ -{MaxAdjustment} đến {MaxAdjustment}.", "invalid_delta");
+        }
+
+        var note = request.Note?.Trim() ?? "";
+        if (note.Length is < MinNoteLength or > MaxNoteLength || note.Contains('\0')) // Postgres không lưu được ký tự NUL
+        {
+            throw new RequestValidationException("note", $"Ghi chú phải có {MinNoteLength}-{MaxNoteLength} ký tự và không chứa ký tự không hợp lệ.", "invalid_note");
+        }
+
+        EnsureNotSelf(actor, targetUserId);
+        return (requestId, delta, note);
+    }
+
+    private static int ApplyDelta(int current, int delta, string insufficientMessage, string insufficientCode)
+    {
+        var result = (long)current + delta; // cộng bằng long để số dư sát int.MaxValue không tràn thành số âm
+        return result switch
+        {
+            < 0 => throw new ConflictException(insufficientMessage, insufficientCode),
+            > int.MaxValue => throw new ConflictException("Kết quả vượt giới hạn cho phép.", "amount_overflow"),
+            _ => (int)result,
+        };
+    }
+
+    private AdminAction NewAdjustmentAction(
+        AdminActor actor, Guid requestId, AdminActionType type, Guid targetUserId, int delta, string note)
+    {
+        var action = NewUserAction(actor, requestId, type, targetUserId, timeProvider.GetUtcNow());
+        action.Amount = delta;
+        action.Note = note;
+        return action;
     }
 
     private static AdminAction NewUserAction(AdminActor actor, Guid requestId, AdminActionType type, Guid targetUserId, DateTimeOffset now) => new()

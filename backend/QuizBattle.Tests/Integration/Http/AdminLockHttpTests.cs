@@ -1,13 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using QuizBattle.Domain.Entities;
 using QuizBattle.Domain.Enums;
-using QuizBattle.Infrastructure.Persistence;
 using Xunit.Abstractions;
 
 namespace QuizBattle.Tests.Integration.Http;
@@ -184,13 +179,12 @@ public sealed class AdminLockHttpTests(DatabaseFixture fixture, ITestOutputHelpe
     [RequiresDatabaseFact]
     public async Task MutualLock_BothPastAuth_One204One403AdminRevoked()
     {
-        var deadlocks = new DeadlockCounter();
-        using var host = CreateCountingHost(deadlocks);
+        using var deadlocks = new DeadlockCounter();
 
         for (var round = 0; round < Rounds; round++)
         {
-            var (idA, a) = await CreateAdminAsync(host);
-            var (idB, b) = await CreateAdminAsync(host);
+            var (idA, a) = await Factory.CreateAdminClientAsync(Fixture);
+            var (idB, b) = await Factory.CreateAdminClientAsync(Fixture);
             Guid[] requestIds = [Guid.NewGuid(), Guid.NewGuid()];
 
             // Chỉ nhả khóa khi CẢ HAI đã qua xác thực và policy và đang chờ ở câu khóa; nếu không, bên sau có thể nhận 401.
@@ -224,14 +218,13 @@ public sealed class AdminLockHttpTests(DatabaseFixture fixture, ITestOutputHelpe
     [RequiresDatabaseFact]
     public async Task UserAction_AdminRevokedWhileWaiting_Returns403AdminRevoked()
     {
-        var deadlocks = new DeadlockCounter();
-        using var host = CreateCountingHost(deadlocks);
+        using var deadlocks = new DeadlockCounter();
 
         foreach (var (name, sql) in Revocations)
         {
             for (var round = 0; round < Rounds; round++)
             {
-                var (adminId, admin) = await CreateAdminAsync(host);
+                var (adminId, admin) = await Factory.CreateAdminClientAsync(Fixture);
                 var (targetId, _) = await Factory.CreateUserClientAsync(Fixture);
                 var requestId = Guid.NewGuid();
 
@@ -252,8 +245,7 @@ public sealed class AdminLockHttpTests(DatabaseFixture fixture, ITestOutputHelpe
     [RequiresDatabaseFact]
     public async Task UserAction_AdminRevokedWhileWaitingOnTargetRow_Returns403AdminRevoked()
     {
-        var deadlocks = new DeadlockCounter();
-        using var host = CreateCountingHost(deadlocks);
+        using var deadlocks = new DeadlockCounter();
 
         foreach (var (name, sql) in Revocations)
         {
@@ -263,7 +255,7 @@ public sealed class AdminLockHttpTests(DatabaseFixture fixture, ITestOutputHelpe
                 // snapshot cũ; FOR UPDATE vẫn phải trả về bản mới nhất của dòng admin chứ không phải bản trong snapshot.
                 var targetId = Guid.Parse("00000000" + Guid.NewGuid().ToString("N")[8..]);
                 await SeedUserAsync(targetId);
-                var (adminId, admin) = await CreateAdminAsync(host);
+                var (adminId, admin) = await Factory.CreateAdminClientAsync(Fixture);
                 var requestId = Guid.NewGuid();
 
                 await using var holder = await UserRowHolder.LockAsync(Fixture, targetId);
@@ -300,22 +292,6 @@ public sealed class AdminLockHttpTests(DatabaseFixture fixture, ITestOutputHelpe
     {
         output.WriteLine($"Số vòng = {rounds}, số lần 40P01 = {deadlocks.Count}");
         Assert.Equal(0, deadlocks.Count);
-    }
-
-    /// <summary>Host thật của API, chỉ thêm bộ đếm 40P01 vào DbContext.</summary>
-    private WebApplicationFactory<Program> CreateCountingHost(DeadlockCounter deadlocks) =>
-        Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<DbContextOptions<AppDbContext>>();
-            services.AddDbContext<AppDbContext>(options => options.UseNpgsql(Fixture.ConnectionString).AddInterceptors(deadlocks));
-        }));
-
-    private async Task<(Guid Id, HttpClient Client)> CreateAdminAsync(WebApplicationFactory<Program> host)
-    {
-        var (id, original) = await Factory.CreateAdminClientAsync(Fixture);
-        var client = host.CreateClient();
-        client.DefaultRequestHeaders.Authorization = original.DefaultRequestHeaders.Authorization;
-        return (id, client);
     }
 
     private static Task<HttpResponseMessage> PostAsync(HttpClient client, Guid userId, string action, Guid? requestId = null) =>

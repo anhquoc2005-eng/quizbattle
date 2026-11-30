@@ -110,7 +110,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - **FR-011**: Mọi thao tác ghi bắt buộc có `requestId` khác rỗng. Trùng → 409 `duplicate_request`, được ưu tiên hơn lỗi 404 và lỗi trạng thái, nhưng đứng sau `admin_revoked`. Yêu cầu thất bại không chiếm RequestId.
 - **FR-012**: Khóa, chỉnh Xu hoặc chỉnh XP của chính mình → 409 `cannot_target_self`.
 - **FR-013**: Xóa phòng khóa dòng `Rooms` trước rồi mới kiểm trạng thái. `InProgress` → 409 `room_live`.
-- **FR-014**: Chỉnh Xu/XP: `delta` nguyên, khác 0, `|delta| ≤ 10000`; ghi chú 3–200 ký tự sau khi cắt khoảng trắng hai đầu.
+- **FR-014**: Chỉnh Xu/XP: `delta` nguyên, khác 0, `|delta| ≤ 10000`; ghi chú 3–200 ký tự sau khi cắt khoảng trắng hai đầu và không chứa ký tự NUL (Postgres không lưu được).
 - **FR-015**: Chỉnh Xu tạo một `CoinTransactions` với `Reason = AdminAdjustment`. Kết quả âm → 409 `insufficient_balance`.
 - **FR-016**: Chỉnh XP tạo một `XpAdjustments`. Kết quả âm → 409 `insufficient_xp`.
 - **FR-017**: Bất biến: `TotalXp = SUM(MatchRewards.Xp) + SUM(PracticeAnswers.XpAwarded) + SUM(XpAdjustments.Delta)`; `CoinBalance = SUM(CoinTransactions.Amount)`.
@@ -138,7 +138,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - **SC-003**: Bất biến Xu và XP đúng sau mọi thao tác admin, kể cả khi chạy đồng thời.
 - **SC-004**: Không thao tác thất bại nào để lại nhật ký; không thao tác thành công nào thiếu nhật ký.
 - **SC-005**: Cùng một RequestId chỉ đổi dữ liệu tối đa một lần.
-- **SC-006**: Mỗi mutation M1–M16 làm đỏ đúng test nêu trong `plan.md`; khôi phục code thì test xanh lại.
+- **SC-006**: Mỗi mutation M1–M20 làm đỏ đúng test nêu trong `plan.md`; khôi phục code thì test xanh lại.
 
 ## Ảnh hưởng khi XP giảm
 - `LevelCalculator` là hàm thuần theo tổng XP nên tự trả cấp thấp hơn; không cần sửa công thức.

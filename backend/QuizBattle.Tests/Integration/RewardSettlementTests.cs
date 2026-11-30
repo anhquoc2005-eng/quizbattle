@@ -63,6 +63,29 @@ public sealed class RewardSettlementTests(DatabaseFixture fixture)
         await AssertInvariantsAsync([shared.Id]);
     }
 
+    // Hạn chế đã chấp nhận (specs/006-admin/spec.md): khóa tài khoản giữa trận không làm mất thưởng của điểm đã có.
+    [RequiresDatabaseFact]
+    public async Task LockedPlayer_MatchFinishes_StillReceivesRewardAndInvariantHolds()
+    {
+        var room = await SeedRoomAsync(scoreA: 800, scoreB: 600);
+        await using (var db = fixture.CreateContext())
+        {
+            await db.Users.Where(u => u.Id == room.UserIds[0])
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.LockedAt, Start).SetProperty(u => u.TokenVersion, 1));
+        }
+
+        Assert.Null(await TryNextQuestionAsync(room.Code, room.HostUserId));
+
+        await using var check = fixture.CreateContext();
+        var locked = await check.Users.AsNoTracking().SingleAsync(u => u.Id == room.UserIds[0]);
+        Assert.Equal(80, locked.TotalXp);
+        Assert.True(locked.CoinBalance > 0);
+        Assert.Equal((DateTimeOffset?)Start, locked.LockedAt); // quyết toán không vô tình mở khóa
+        Assert.Equal(1, locked.TokenVersion);
+        Assert.Equal(2, await check.MatchRewards.CountAsync(r => r.RoomId == room.Id && r.Status == RewardStatus.Awarded));
+        await AssertInvariantsAsync(room.UserIds);
+    }
+
     // Trả về exception nghiệp vụ (nếu có) để test khẳng định ai thắng, ai bị từ chối.
     private async Task<Exception?> TryNextQuestionAsync(string code, Guid hostUserId)
     {

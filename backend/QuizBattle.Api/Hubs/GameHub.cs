@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.SignalR;
 using QuizBattle.Api.Extensions;
+using QuizBattle.Application.Auth;
 using QuizBattle.Application.Common;
 using QuizBattle.Application.Game;
 
@@ -11,7 +12,11 @@ namespace QuizBattle.Api.Hubs;
 /// kết nối) sau khi JoinRoom thành công. Exception từ GameService được GameHubExceptionFilter bắt chung,
 /// không try/catch trong các method dưới đây.
 /// </summary>
-public sealed class GameHub(IGameService gameService, GameBroadcaster broadcaster, PlayerConnectionRegistry connections) : Hub
+public sealed class GameHub(
+    IGameService gameService,
+    IAccountAccessService accountAccess,
+    GameBroadcaster broadcaster,
+    PlayerConnectionRegistry connections) : Hub
 {
     private const string RoomCodeKey = "roomCode";
     private const string PlayerIdKey = "playerId";
@@ -45,12 +50,8 @@ public sealed class GameHub(IGameService gameService, GameBroadcaster broadcaste
             return;
         }
 
-        if (Context.User?.Identity?.IsAuthenticated != true)
-        {
-            throw new UnauthorizedException("Cần đăng nhập để vào phòng với vai trò chủ phòng.");
-        }
-
-        var hostState = await gameService.JoinAsHostAsync(Context.User.GetUserId(), code, Context.ConnectionAborted);
+        var hostUserId = await RequireActiveUserIdAsync();
+        var hostState = await gameService.JoinAsHostAsync(hostUserId, code, Context.ConnectionAborted);
         Context.Items[RoomCodeKey] = hostState.Code;
         Context.Items[IsHostKey] = true;
 
@@ -62,21 +63,21 @@ public sealed class GameHub(IGameService gameService, GameBroadcaster broadcaste
     public async Task StartGame()
     {
         var code = RequireHostRoomCode();
-        var started = await gameService.StartGameAsync(Context.User!.GetUserId(), code, Context.ConnectionAborted);
+        var started = await gameService.StartGameAsync(await RequireActiveUserIdAsync(), code, Context.ConnectionAborted);
         await broadcaster.QuestionStartedAsync(code, started);
     }
 
     public async Task EndQuestion()
     {
         var code = RequireHostRoomCode();
-        var (ended, leaderboard) = await gameService.EndQuestionAsync(Context.User!.GetUserId(), code, Context.ConnectionAborted);
+        var (ended, leaderboard) = await gameService.EndQuestionAsync(await RequireActiveUserIdAsync(), code, Context.ConnectionAborted);
         await broadcaster.QuestionEndedAsync(code, ended, leaderboard);
     }
 
     public async Task NextQuestion()
     {
         var code = RequireHostRoomCode();
-        var outcome = await gameService.NextQuestionAsync(Context.User!.GetUserId(), code, Context.ConnectionAborted);
+        var outcome = await gameService.NextQuestionAsync(await RequireActiveUserIdAsync(), code, Context.ConnectionAborted);
         await broadcaster.NextQuestionAsync(code, outcome);
     }
 
@@ -161,6 +162,21 @@ public sealed class GameHub(IGameService gameService, GameBroadcaster broadcaste
         return Context.Items.TryGetValue(IsHostKey, out var isHostValue) && isHostValue is true
             ? code
             : throw new UnauthorizedException("Chỉ chủ phòng mới thao tác được.");
+    }
+
+    /// <summary>
+    /// WebSocket chỉ xác thực lúc kết nối, nên mỗi thao tác của chủ phòng phải kiểm lại tài khoản trong DB (cùng quy tắc với
+    /// REST). Đúng cả khi khóa bằng SQL hoặc kết nối nằm ở instance khác.
+    /// </summary>
+    private async Task<Guid> RequireActiveUserIdAsync()
+    {
+        if (Context.User?.Identity?.IsAuthenticated != true || !Context.User.TryGetAccount(out var userId, out var tokenVersion))
+        {
+            throw new UnauthorizedException("Cần đăng nhập để vào phòng với vai trò chủ phòng.");
+        }
+
+        await accountAccess.EnsureActiveAsync(userId, tokenVersion, Context.ConnectionAborted);
+        return userId;
     }
 
     private Guid RequirePlayerId() =>

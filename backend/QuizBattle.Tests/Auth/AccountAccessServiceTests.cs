@@ -28,7 +28,7 @@ public sealed class AccountAccessServiceTests
         var (service, user) = Create(locked ? DateTimeOffset.UtcNow : null, version: 2);
 
         Assert.Null(await service.GetAccessAsync(user.Id, tokenVersion, CancellationToken.None));
-        await Assert.ThrowsAsync<UnauthorizedException>(() => service.EnsureActiveAsync(user.Id, tokenVersion, CancellationToken.None));
+        await Assert.ThrowsAsync<AccountRejectedException>(() => service.EnsureActiveAsync(user.Id, tokenVersion, CancellationToken.None));
     }
 
     [Fact]
@@ -37,7 +37,7 @@ public sealed class AccountAccessServiceTests
         var (service, _) = Create(lockedAt: null, version: 0);
 
         Assert.Null(await service.GetAccessAsync(Guid.NewGuid(), 0, CancellationToken.None));
-        await Assert.ThrowsAsync<UnauthorizedException>(() => service.EnsureActiveAsync(Guid.NewGuid(), 0, CancellationToken.None));
+        await Assert.ThrowsAsync<AccountRejectedException>(() => service.EnsureActiveAsync(Guid.NewGuid(), 0, CancellationToken.None));
     }
 
     private static (AccountAccessService Service, User User) Create(DateTimeOffset? lockedAt, int version, UserRole role = UserRole.User)

@@ -20,6 +20,16 @@ public static class AccountAccessItems
     /// <summary>Tên authorization policy của /api/admin.</summary>
     public const string AdminPolicy = "Admin";
 
+    /// <summary>Tên authorization policy của endpoint SignalR.</summary>
+    public const string HubPolicy = "HubAccess";
+
+    /// <summary>
+    /// Từ chối kết nối (401) khi OnTokenValidated đã đánh dấu tài khoản không hợp lệ. Không yêu cầu đăng nhập: khách và JWT
+    /// hết hạn không có cờ này nên vẫn kết nối như trước. Chỉ gọi context.Fail() là chưa đủ vì hub cho phép kết nối ẩn danh.
+    /// </summary>
+    public static void ConfigureHubPolicy(AuthorizationPolicyBuilder policy) => policy
+        .RequireAssertion(context => context.Resource is HttpContext httpContext && !httpContext.Items.ContainsKey(RejectedKey));
+
     /// <summary>Đã đăng nhập (không thì 401) và role trong DB là admin (không thì 403). Không đọc claim nào.</summary>
     public static void ConfigureAdminPolicy(AuthorizationPolicyBuilder policy) => policy
         .RequireAuthenticatedUser()

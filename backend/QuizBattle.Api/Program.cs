@@ -92,7 +92,10 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
     });
 builder.Services.AddAuthorization(options =>
-    options.AddPolicy(AccountAccessItems.AdminPolicy, AccountAccessItems.ConfigureAdminPolicy));
+{
+    options.AddPolicy(AccountAccessItems.AdminPolicy, AccountAccessItems.ConfigureAdminPolicy);
+    options.AddPolicy(AccountAccessItems.HubPolicy, AccountAccessItems.ConfigureHubPolicy);
+});
 
 // AddFilter<T>() là extension method của HubOptions - gọi trên AddSignalR(options => ...) để áp dụng
 // cho mọi Hub, hoặc trên AddHubOptions<THub>(options => ...) để chỉ áp dụng cho 1 Hub cụ thể như ở đây
@@ -192,7 +195,7 @@ app.UseAuthorization();
 app.UseRateLimiter();
 
 app.MapControllers();
-app.MapHub<GameHub>("/hubs/game");
+app.MapHub<GameHub>("/hubs/game").RequireAuthorization(AccountAccessItems.HubPolicy);
 
 app.Run();
 

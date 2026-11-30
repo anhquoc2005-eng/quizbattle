@@ -96,25 +96,32 @@ Tách hai lần push: **4a** (T022 và phần Danh sách của T025), **4b** (ph
     - **M6** (mặc định chỉ khóa dòng đích): `CrossAdmins_ManyRounds` và `MutualLock` báo `40P01` ngay vòng 1; `UserAction_AdminRevokedWhileWaiting` đỏ vì đọc dòng admin không khóa nên thấy quyền cũ. Đã thêm bước kiểm `40P01` trước khi kiểm kết quả mỗi vòng, vì lần chạy đầu chỉ báo sai loại lỗi.
     - **M7** (khóa): hai test `Lock_SameRequestId…` nhận `already_locked` thay vì `duplicate_request`. Phần xóa phòng chạy ở đợt 7.
     - **M8**: chỉ đỏ `DuplicateRequestId_TwoAdmins` (`DbUpdateException` thay vì 409).
-- [ ] T028 **Checkpoint**: commit `feat: quản trị tài khoản và khóa, mở khóa có nhật ký`, push, CI xanh.
+- [x] T028 **Checkpoint**: commit `feat: quản trị tài khoản và khóa, mở khóa có nhật ký`, push, CI xanh.
+  - CI xanh trên `027ffa0`; 737/737 test xanh, 0 bỏ qua (chạy trên máy).
 
 ## Đợt 5: Chặn tài khoản bị khóa trong SignalR
 
-- [ ] T029 Thêm `Microsoft.AspNetCore.SignalR.Client` **8.0.34** chỉ vào `QuizBattle.Tests.csproj`; ghi vào dòng Test trong `CLAUDE.md`. Thêm helper kết nối **WebSocket** qua TestServer, có `access_token` trong query. (C5)
-- [ ] T030 Gắn policy `HubAccess` vào `MapHub`, chỉ chặn khi có cờ từ chối trong `Items`; không yêu cầu đăng nhập. (QĐ2, C5, Đ2)
-- [ ] T031 Hub gọi `EnsureActiveAsync` ở `JoinRoom` (host), `StartGame`, `EndQuestion`, `NextQuestion`; đọc `tv` bằng cùng hàm với REST. (QĐ2, C1)
-- [ ] T032 `JoinAsPlayerAsync` kiểm `snapshot.Users`. `SubmitAnswerSnapshot` thêm `IsAccountLocked`, chỉ truy vấn khi có `UserId`; cập nhật `FakeGameRepository`. Unit test trong `GameServiceTests`: `SubmitAnswer_LockedAccount_ThrowsUnauthorized`; `JoinAsPlayer_LockedAccount_ThrowsUnauthorized`. (QĐ2, C2)
-- [ ] T033 Test `Http/GameHubAccountTests.cs`:
+- [x] T029 Thêm `Microsoft.AspNetCore.SignalR.Client` **8.0.34** chỉ vào `QuizBattle.Tests.csproj`; ghi vào dòng Test trong `CLAUDE.md`. Thêm helper kết nối **WebSocket** qua TestServer, có `access_token` trong query. (C5)
+- [x] T030 Gắn policy `HubAccess` vào `MapHub`, chỉ chặn khi có cờ từ chối trong `Items`; không yêu cầu đăng nhập. (QĐ2, C5, Đ2)
+- [x] T031 Hub gọi `EnsureActiveAsync` ở `JoinRoom` (host), `StartGame`, `EndQuestion`, `NextQuestion`; đọc `tv` bằng cùng hàm với REST. Lỗi phân biệt được: `AccountRejectedException` → filter gửi `Error/unauthorized` rồi ném `HubException("ACCOUNT_REJECTED")`; ghi quy ước vào `CLAUDE.md`. (QĐ2, C1, Đ2)
+- [x] T032 `JoinAsPlayerAsync` kiểm `snapshot.Users`. `SubmitAnswerSnapshot` thêm `IsAccountLocked`, chỉ truy vấn khi có `UserId`; cập nhật `FakeGameRepository`. Unit test trong `GameServiceTests`: `SubmitAnswer_LockedAccount_ThrowsAccountRejected`; `JoinAsPlayer_LockedAccount_ThrowsAccountRejected`; test tích hợp `SubmitAnswerSnapshot_OnlyAccountPlayersQueryUsers` (khách: 0 truy vấn `Users`, người có tài khoản: đúng 1). (QĐ2, C2)
+- [x] T033 Test `Http/GameHubAccountTests.cs` (lớp hỗ trợ `HubTestClient.cs` ép `WebSockets` + `SkipNegotiation`; mọi lần bị từ chối đều so khớp **toàn bộ** chuỗi `HubException` và cả sự kiện `Error`):
   - Kết nối: `Connect_ActiveHost_CanJoinAndStart` (đối chứng); `Connect_LockedOrStaleVersion_IsRejected` (`StartAsync` lỗi 401, kiểm riêng từng trường hợp); `Connect_Anonymous_Accepted`; `Connect_ExpiredToken_KeepsCurrentBehavior` (kết nối được, `JoinRoom` báo `unauthorized`).
-  - Chủ phòng: `Host_LockedAfterConnect_JoinRoomRejected`; `Host_LockedAfterJoin_StartEndNextRejected` (mỗi method một trường hợp, phòng ở đúng trạng thái để method đó đáng lẽ thành công; trạng thái phòng không đổi); `Host_LockedThenUnlocked_OldConnectionStillRejected`.
+  - Chủ phòng: `Host_LockedAfterConnect_JoinRoomRejected`; `Host_LockedAfterJoin_StartEndNextRejected` (mỗi method một trường hợp, phòng ở đúng trạng thái để method đó đáng lẽ thành công; trạng thái phòng không đổi); `Host_LockedThenUnlocked_OldConnectionStillRejected`; `Host_LockedMidMatch_TimerStillAdvancesQuestionsAndFinishesMatch` (chốt hành vi: timer thật vẫn tự chuyển câu và kết thúc trận).
   - Người chơi: `Player_LockedAfterJoin_SubmitRejected_GuestStillAccepted` (không tạo dòng `Answers` cho người bị khóa); `Player_Locked_RejoinRejected`; `Player_Unlocked_SessionWorksAgain`. (QĐ2, C1, C2, C5)
-- [ ] T034 Test `LockedPlayer_MatchFinishes_StillReceivesRewardAndInvariantHolds` trong `RewardSettlementTests.cs`, khóa hành vi đã ghi ở Hạn chế. (C2)
-- [ ] T035 Chạy mutation **M12** (lần lượt từng method), **M13**, **M14**. (QĐ2, C1, C2, C5)
+- [x] T034 Test `LockedPlayer_MatchFinishes_StillReceivesRewardAndInvariantHolds` trong `RewardSettlementTests.cs`, khóa hành vi đã ghi ở Hạn chế. (C2)
+- [x] T035 Chạy mutation **M12** (lần lượt từng method), **M13**, **M14**. (QĐ2, C1, C2, C5)
+  - Kết quả (mỗi lần chạy 15 test; gốc và sau khi khôi phục đều 15/15 xanh, mã băm file khớp):
+    - **M12** theo từng method, lần nào test của method đó cũng đỏ vì không có `HubException`: `JoinRoom` → `Host_LockedAfterConnect` (`Connect_ExpiredToken` cũng đỏ, là tác dụng phụ của mutation); `StartGame` → `Host_LockedAfterJoin` và `Host_LockedThenUnlocked`; `EndQuestion` → `Host_LockedAfterJoin` và `Host_LockedMidMatch`; `NextQuestion` → chỉ `Host_LockedAfterJoin`.
+    - **M13**: chỉ đỏ `Connect_LockedOrStaleVersion`, dừng ở bước `negotiate` (không trả 401) nên lần chạy này chưa tới phần kiểm `StartAsync`.
+    - **M14** (`SubmitAnswer`): đỏ `Player_LockedAfterJoin` và 1 unit test.
+    - **M14b** (thêm; người chơi `JoinRoom`): đỏ `Player_Locked_RejoinRejected` và 1 unit test.
+    - **Không ném `HubException`** (thêm): đỏ 7 test, gồm mọi test hub kiểm việc bị từ chối sau khi đã kết nối.
 - [ ] T036 **Checkpoint**: commit `feat: chặn tài khoản bị khóa trong SignalR`, push, CI xanh.
 
 ## Đợt 6: Chỉnh Xu và XP
 
-- [ ] T037 Service và endpoint chỉnh Xu/XP dùng khung T023: kiểm `delta`, ghi chú, tự nhắm mình, số âm và `amount_overflow`; tạo `CoinTransaction` hoặc `XpAdjustment` gắn `AdminActionId`. (QĐ3d, QĐ4, C7)
+- [ ] T037 Service và endpoint chỉnh Xu/XP dùng khung T023: kiểm `delta`, ghi chú, tự nhắm mình, số âm và `amount_overflow`; tạo `CoinTransaction` hoặc `XpAdjustment` gắn `AdminActionId`. Làm cùng việc treo về `User` đã được track (mục "Việc treo"). (QĐ3d, QĐ4, C7)
 - [ ] T038 Test `Http/AdminAdjustmentHttpTests.cs`: `CoinsAndXp_Anonymous401_User403_Admin200`; `Self_LockCoinsXp_Returns409CannotTargetSelf`; `InvalidDelta_Returns400` (thiếu, 0, ±10001); `BoundaryDelta_PlusMinus10000_Accepted`; `InvalidNote_Returns400` (thiếu, 2 hoặc 201 ký tự, toàn khoảng trắng); `BoundaryNote_3And200_AcceptedAndTrimmed`; `MissingOrEmptyRequestId_Returns400`; `UnknownUser_Returns404`; `CoinsBelowZero_Returns409WithoutChangeOrAction`; `XpBelowZero_Returns409WithoutChangeOrAction`; `AdjustToExactlyZero_Succeeds`; `Overflow_Returns409WithoutChange`; `Success_WritesOneLedgerRowLinkedToOneAction`; `XpDecrease_LowersLevel_AndZeroXpLeavesLeaderboard`. (QĐ3d, QĐ4, QĐ5, C7)
 - [ ] T039 Test `Integration/AdminAdjustmentConcurrencyTests.cs`, test nào cũng gọi `XpInvariant`:
   - Hai request: `TwoCoinDebits_OnlyOneFits_OneSucceedsOne409`; `TwoXpDebits_OnlyOneFits_OneSucceedsOne409`; `TwoCredits_NoLostUpdate` (Xu và XP).
@@ -145,7 +152,7 @@ Tách hai lần push: **4a** (T022 và phần Danh sách của T025), **4b** (ph
 ## Đợt 9: Frontend cho phiên đăng nhập và phòng
 
 - [ ] T055 Thêm `role` vào `AuthUser`, sửa dữ liệu mẫu trong test. Thêm `AdminRoute` và link trong `AppHeader` (điện thoại và desktop). Đợt này chưa đăng ký route `/admin`, nên **chưa hiện link** để tránh dẫn tới trang trống; hiện link ở T060. (QĐ6, C11)
-- [ ] T056 `LoginPage` hiện thông báo riêng cho `ACCOUNT_LOCKED`. Khi host kết nối thất bại, gọi `getMe()` như `plan.md` mô tả; không gọi với người chơi dùng `sessionToken`. (QĐ2, Đ2)
+- [ ] T056 `LoginPage` hiện thông báo riêng cho `ACCOUNT_LOCKED`. Khi host kết nối thất bại, gọi `getMe()` như `plan.md` mô tả; không gọi với người chơi dùng `sessionToken`. Nhận biết `invoke` bị từ chối bằng đuôi `HubException: ACCOUNT_REJECTED` (hàm thuần, có test), và sửa các chỗ đang coi mọi lỗi `invoke` là "Mất kết nối", gồm cả `JoinRoom` sau khi tự kết nối lại chưa có `catch`. (QĐ2, Đ2)
 - [ ] T057 Khi phòng bị xóa, PlayPage chuyển về `/join` kèm thông báo; RoomLivePage hiện thông báo và link về `/dashboard`, kể cả khi đã có `RoomState`. Phần nhận biết lỗi là hàm thuần trong `sessionErrors.ts`. (QĐ3c)
 - [ ] T058 Test Vitest: `sessionErrors.test.ts` (chỉ `JoinRoom/not_found` được coi là phòng bị xóa); `LoginPage` với `ACCOUNT_LOCKED`; `PlayPage` và `RoomLivePage` khi phòng bị xóa; `GameConnectionProvider`: host lỗi kết nối → gọi `getMe()`, 401 → phiên bị xóa, lỗi mạng → vẫn thử lại, người chơi → không gọi `getMe()`; `AdminRoute` với user thường, admin và phiên cũ thiếu `role`. (QĐ2, QĐ3c, QĐ6)
 - [ ] T059 **Checkpoint**: commit `feat: giao diện xử lý tài khoản bị khóa và phòng bị xóa`, push, CI xanh.
@@ -166,6 +173,9 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 
 ## Việc treo
 
+- [ ] **Làm ở đợt 6**: `ExecuteOnUserAsync` dùng `FromSql ... FOR UPDATE` trên `DbContext` có tracking. Nếu `User` liên quan đã được track trước đó trong cùng request, EF giữ giá trị của bản **cũ** dù câu SQL đọc bản mới, nên bước kiểm `admin_revoked` (và cả số dư) có thể sai. Đợt 6 chọn một trong hai:
+  - Thêm guard: trước khi khóa, ném lỗi nếu `ChangeTracker` đã có `User` với Id của admin hoặc của người bị tác động; kèm test.
+  - Hoặc chứng minh không đường nào track `User` trước khi khóa.
 - [ ] **Xem lại ở đợt 8**: `OnTokenValidated` truyền `HttpContext.RequestAborted` vào `GetAccessAsync`. Client hủy request đúng lúc truy vấn đang chạy có thể làm ném `OperationCanceledException`, rồi bị `GlobalExceptionHandler` ghi log như lỗi 500. Không ảnh hưởng người dùng (họ đã rời đi), nhưng làm nhiễu log và cảnh báo lỗi. Khi xem lại: tái hiện trước, rồi chọn cách xử lý không che lỗi DB thật.
 
 ## Phụ thuộc

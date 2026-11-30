@@ -1,3 +1,6 @@
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using QuizBattle.Domain.Entities;
 using QuizBattle.Domain.Enums;
 using QuizBattle.Infrastructure.Persistence;
@@ -33,6 +36,67 @@ public sealed class SubmitAnswerSnapshotTests(DatabaseFixture fixture)
         var ids = await CaptureAnsweredPlayerIdsAsync(seeded.SubmitterId);
 
         Assert.Empty(ids); // câu trước có answer của C vẫn không được tính
+    }
+
+    [RequiresDatabaseFact]
+    public async Task SubmitAnswerSnapshot_OnlyAccountPlayersQueryUsers()
+    {
+        var seeded = await SeedRoomAsync(answerersOfCurrent: [], answerersOfPrevious: []);
+
+        Assert.Equal((0, false), await CaptureLockCheckAsync(seeded.SubmitterId)); // khách: không thêm truy vấn
+
+        var userId = Guid.NewGuid();
+        await using (var db = fixture.CreateContext())
+        {
+            db.Users.Add(new User { Id = userId, Email = $"{userId:N}@test.local", PasswordHash = "h", DisplayName = "A", CreatedAt = Now });
+            await db.SaveChangesAsync();
+            await db.Players.Where(p => p.Id == seeded.SubmitterId).ExecuteUpdateAsync(s => s.SetProperty(p => p.UserId, userId));
+        }
+
+        Assert.Equal((1, false), await CaptureLockCheckAsync(seeded.SubmitterId));
+
+        await using (var db = fixture.CreateContext())
+        {
+            await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(s => s.SetProperty(u => u.LockedAt, Now));
+        }
+
+        Assert.Equal((1, true), await CaptureLockCheckAsync(seeded.SubmitterId));
+    }
+
+    // Trả số lệnh SQL có đọc bảng Users và giá trị IsAccountLocked của snapshot.
+    private async Task<(int UsersQueries, bool IsLocked)> CaptureLockCheckAsync(Guid submitterId)
+    {
+        var counter = new UsersQueryCounter();
+        var isLocked = false;
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(fixture.ConnectionString).AddInterceptors(counter).Options);
+
+        await Assert.ThrowsAsync<StopAfterSnapshotException>(() => new GameRepository(db).SubmitAnswerAsync<int>(
+            submitterId,
+            snapshot =>
+            {
+                isLocked = snapshot.IsAccountLocked;
+                throw new StopAfterSnapshotException();
+            },
+            CancellationToken.None));
+
+        Assert.True(counter.Total > 0, "Interceptor không ghi được lệnh nào nên test không chứng minh được gì");
+        return (counter.Users, isLocked);
+    }
+
+    private sealed class UsersQueryCounter : DbCommandInterceptor
+    {
+        public int Total { get; private set; }
+
+        public int Users { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Total++;
+            Users += command.CommandText.Contains("\"Users\"") ? 1 : 0;
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
     }
 
     // Chạy SubmitAnswerAsync thật, chụp snapshot rồi ném lỗi trong work để transaction rollback (không ghi answer nào).

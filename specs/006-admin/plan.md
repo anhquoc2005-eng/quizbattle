@@ -116,16 +116,31 @@ OnTokenValidated
 | Tình huống | Cách xử lý |
 |---|---|
 | Kết nối mới với JWT của tài khoản bị khóa hoặc lệch version | Policy `HubAccess` → 401 ngay ở `negotiate` |
-| Chủ phòng bị khóa khi đã kết nối | Trước `JoinRoom` (host), `StartGame`, `EndQuestion`, `NextQuestion`, hub gọi `IAccountAccessService.EnsureActiveAsync(userId, tv)`. Không đạt → `UnauthorizedException` → `Error/unauthorized` |
-| Người chơi có tài khoản bị khóa | `JoinAsPlayerAsync` kiểm `snapshot.Users`; `SubmitAnswerSnapshot` có thêm `IsAccountLocked`, service kiểm trước khi chấm → `Error/unauthorized` |
+| Chủ phòng bị khóa khi đã kết nối | Trước `JoinRoom` (host), `StartGame`, `EndQuestion`, `NextQuestion`, hub gọi `IAccountAccessService.EnsureActiveAsync(userId, tv)`. Không đạt → `AccountRejectedException` → `Error/unauthorized` rồi `HubException: ACCOUNT_REJECTED` |
+| Người chơi có tài khoản bị khóa | `JoinAsPlayerAsync` kiểm `snapshot.Users`; `SubmitAnswerSnapshot` có thêm `IsAccountLocked`, service kiểm trước khi chấm → `AccountRejectedException`, client nhận như dòng trên |
 | Khách | Không kiểm tài khoản |
 | Phòng `Lobby` bị xóa | Sau khi commit, `GameBroadcaster.RoomDeletedAsync(code)` gửi `Error { JoinRoom, not_found, "Phòng đã bị quản trị viên xóa." }` tới group. Lỗi gửi chỉ ghi log, API vẫn trả 204 vì phòng đã xóa |
 
 Kiểm tra tài khoản dùng **cùng một hàm** cho REST và hub (so cả `LockedAt` lẫn `TokenVersion`), nên khóa rồi mở khóa cũng không làm kết nối cũ dùng lại được.
 
-**C1: kiểm mỗi lần gọi hay ngắt kết nối?** Ngắt kết nối cần ánh xạ user → connection trong RAM; cách này bỏ sót tài khoản bị khóa bằng SQL và kết nối ở instance khác. Kiểm từ DB đúng trong cả hai trường hợp. Đổi lại, kết nối cũ vẫn nhận sự kiện. Không dùng `GameHubExceptionFilter` để kiểm quyền; filter này chỉ chuyển exception thành `Error`. Hub ném `UnauthorizedException`, **không** ném `ForbiddenException`, vì filter sẽ chuyển loại sau thành `unknown`.
+**C1: kiểm mỗi lần gọi hay ngắt kết nối?** Ngắt kết nối cần ánh xạ user → connection trong RAM; cách này bỏ sót tài khoản bị khóa bằng SQL và kết nối ở instance khác. Kiểm từ DB đúng trong cả hai trường hợp. Đổi lại, kết nối cũ vẫn nhận sự kiện. Không dùng `GameHubExceptionFilter` để kiểm quyền; filter này chỉ chuyển exception thành `Error`. Không ném `ForbiddenException` trong hub, vì filter sẽ chuyển nó thành `unknown`.
+
+**Lỗi client nhận được khi tài khoản bị từ chối.** Filter vốn bắt mọi lỗi, gửi `Error` rồi trả `null`, nên `invoke` ở client vẫn "thành công". Với `AccountRejectedException`, filter gửi `Error` như quy ước chung (`unauthorized`, kèm thông báo tiếng Việt) **rồi** ném `HubException("ACCOUNT_REJECTED")`. Các lỗi khác giữ nguyên cách cũ. SignalR luôn thêm câu mở đầu, không bỏ được; chuỗi đầy đủ ở client là:
+
+`An unexpected error occurred invoking '<Method>' on the server. HubException: ACCOUNT_REJECTED`
+
+Phần để phân biệt là `HubException: ACCOUNT_REJECTED` ở **cuối** chuỗi. Lỗi ngoài dự kiến không có phần này. Dùng chung một mã cho mọi lý do (bị khóa, lệch version, tài khoản không tồn tại); lý do cụ thể do `getMe()` và màn đăng nhập cho biết.
 
 **Frontend (đợt 9)**
+- *Căn cứ để gọi `getMe()` (Đ2)*, chỉ áp dụng cho **chủ phòng** (kết nối không có `sessionToken`):
+
+  | Tình huống | Dấu hiệu | Xử lý |
+  |---|---|---|
+  | Đã kết nối, `invoke` thất bại | Thông báo lỗi **kết thúc bằng** `HubException: ACCOUNT_REJECTED` (hàm thuần trong `sessionErrors.ts`, có test) | Gọi `getMe()` ngay |
+  | `start()` hoặc tự kết nối lại thất bại | **Không có mã nào đáng tin**: client JS không cho đọc mã HTTP của `negotiate` hay của bước bắt tay WebSocket | Gọi `getMe()` sau **mỗi** lần thất bại, không dò chuỗi lỗi |
+
+  `getMe()` trả 401 thì client chung xóa phiên và về đăng nhập; kết quả khác thì không xóa phiên. Người chơi **không** gọi `getMe()`: `JoinRoom` bị từ chối thì luồng `Error/unauthorized` sẵn có đưa về `/join`, `SubmitAnswer` bị từ chối thì hiện thông báo.
+- *Phải sửa vì `invoke` giờ có thể thất bại*: lần `JoinRoom` đầu đang coi mọi lỗi là mất kết nối; `JoinRoom` sau khi tự kết nối lại chưa có `catch`; `LiveLobby`, `LiveQuestion`, `PlayQuestion` đang hiện "Mất kết nối" cho mọi lỗi của `invoke`.
 - *Kết nối bị từ chối*: `@microsoft/signalr` 10.0.11 bọc lỗi `negotiate` thành `FailedToNegotiateWithServerError`, không còn `statusCode`. Không dò chuỗi lỗi. Khi là host (không có `sessionToken`) và một lần thử thất bại (`start()` hoặc lần tự kết nối lại có `retryReason`), gọi `getMe()`. Gặp 401 thì client chung xóa phiên và `ProtectedRoute` đưa về đăng nhập; lỗi mạng/5xx thì tiếp tục thử như cũ. Không gọi `getMe()` mới khi lần trước chưa xong.
 - *Phòng bị xóa*: PlayPage chuyển về `/join` kèm `notice` là thông báo từ server. RoomLivePage thay phòng chờ bằng thông báo và link về `/dashboard`.
 
@@ -265,8 +280,9 @@ Test DB cần `QUIZBATTLE_TEST_DB`. Biến này không có trong `.env`, nên gh
 
 ### Test hub bằng kết nối thật
 - `HttpMessageHandlerFactory = _ => Factory.Server.CreateHandler()`.
-- **Bắt buộc dùng WebSocket**: `Transports = WebSockets` và `WebSocketFactory` dùng `Factory.Server.CreateWebSocketClient()`. Với Long Polling, mỗi request đều qua `OnTokenValidated`; sau khi khóa, chính request đó bị 401 nên test vẫn xanh dù đã bỏ bước kiểm trong hub (che M12).
+- **Bắt buộc dùng WebSocket**: `Transports = WebSockets`, `SkipNegotiation = true` (client không thể đổi sang transport khác; test còn kiểm đã mở đúng một WebSocket) và `WebSocketFactory` dùng `Factory.Server.CreateWebSocketClient()`. Với Long Polling, mỗi request đều qua `OnTokenValidated`; sau khi khóa, chính request đó bị 401 nên test vẫn xanh dù đã bỏ bước kiểm trong hub (che M12).
 - Khi dùng `WebSocketFactory` tùy chỉnh, tự gắn `access_token` vào query của URL. Cách này cũng kiểm luôn nhánh đọc token từ query trong `OnMessageReceived`, giống trình duyệt.
+- `SkipNegotiation` bỏ qua `negotiate`, nên kiểm riêng `POST /hubs/game/negotiate` trả 401: đây là bước trình duyệt gọi trước tiên.
 - Đăng ký `On("Error")` trước khi gọi method và chờ bằng `TaskCompletionSource` có timeout; không dùng `Task.Delay` cố định.
 - Luôn có test đối chứng: tài khoản bình thường kết nối và gọi `StartGame` thành công. Nếu không, test từ chối có thể xanh chỉ vì cấu hình kết nối sai.
 
@@ -289,7 +305,7 @@ Mỗi mutation: test xanh → áp mutation → test nêu tên phải **đỏ đ�
 | M10 | Thiếu claim `tv` thì bỏ qua so version | `LockedAt` vẫn chặn khi còn khóa | `TokenWithoutVersion_AfterLockThenUnlock_Returns401` |
 | M11 | Bỏ kiểm `LockedAt` khi xác thực | API khóa cũng tăng version nên token cũ vẫn bị chặn | `LockedAtSetBySqlOnly_Returns401` (chỉ đặt `LockedAt`, giữ nguyên version) |
 | M12 | Bỏ `EnsureActiveAsync` ở method host | Long Polling xác thực lại mỗi request; `JoinRoom` cũng có kiểm riêng | `Host_LockedAfterJoin_StartEndNextRejected` qua **WebSocket**, vào phòng **trước** khi khóa, kiểm riêng từng method |
-| M13 | Bỏ policy `HubAccess` | `JoinRoom` vẫn từ chối sau khi đã kết nối | `Connect_LockedOrStaleVersion_IsRejected`: chính `StartAsync` phải lỗi 401 |
+| M13 | Bỏ policy `HubAccess` | `JoinRoom` vẫn từ chối sau khi đã kết nối | `Connect_LockedOrStaleVersion_IsRejected`: `negotiate` phải trả 401 và `StartAsync` phải lỗi 401 |
 | M14 | Bỏ kiểm khóa ở `SubmitAnswer` | `JoinRoom` chặn nếu vào **sau** khi khóa | `Player_LockedAfterJoin_SubmitRejected_GuestStillAccepted`: vào phòng **trước** khi khóa |
 | M15 | Kiểm trạng thái phòng trước khi lấy khóa | Chạy tuần tự thì vẫn đúng | `DeleteRoom_BecomesInProgressWhileWaiting_Returns409`: transaction khác giữ khóa phòng và đổi sang `InProgress`; chờ đến khi lệnh xóa thực sự bị chặn (kiểm bằng `pg_blocking_pids`) rồi mới commit |
 | M16 | Bỏ bước kiểm lại dòng admin sau khi khóa | Gửi lần lượt, hoặc gửi đồng thời mà không điều khiển thứ tự: request sau đã bị 401/403 ngay ở xác thực hoặc policy. 403 của policy không có `code` nên test phải kiểm đúng `admin_revoked` | `MutualLock_BothPastAuth_One204One403AdminRevoked`; `UserAction_AdminRevokedWhileWaiting_Returns403AdminRevoked`; `DeleteRoom_AdminRevokedWhileWaiting_Returns403AdminRevoked` (khi có mutation, request thành công) |

@@ -17,6 +17,6 @@ public interface IAccountAccessService
     /// </summary>
     Task<AccountAccess?> GetAccessAsync(Guid userId, int tokenVersion, CancellationToken cancellationToken);
 
-    /// <summary>Như <see cref="GetAccessAsync"/> nhưng ném UnauthorizedException khi không còn quyền truy cập.</summary>
+    /// <summary>Như <see cref="GetAccessAsync"/> nhưng ném AccountRejectedException khi không còn quyền truy cập.</summary>
     Task EnsureActiveAsync(Guid userId, int tokenVersion, CancellationToken cancellationToken);
 }

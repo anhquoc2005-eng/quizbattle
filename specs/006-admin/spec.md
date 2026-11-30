@@ -102,8 +102,8 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 
 **Real-time**
 - **FR-007**: Endpoint hub từ chối kết nối (401) khi JWT đúng chữ ký, còn hạn nhưng tài khoản bị khóa, lệch version hoặc không tồn tại. Kết nối ẩn danh và JWT hết hạn giữ hành vi hiện tại.
-- **FR-008**: `JoinRoom` (vai trò chủ phòng), `StartGame`, `EndQuestion`, `NextQuestion` kiểm lại tài khoản từ DB. Không đạt → `Error` code `unauthorized`, trạng thái phòng không đổi.
-- **FR-009**: `JoinRoom` (người chơi) và `SubmitAnswer` bị từ chối với code `unauthorized` khi `Player.UserId` đang bị khóa. Khách không tốn thêm truy vấn.
+- **FR-008**: `JoinRoom` (vai trò chủ phòng), `StartGame`, `EndQuestion`, `NextQuestion` kiểm lại tài khoản từ DB. Không đạt → gửi `Error` code `unauthorized`, **rồi** ném `HubException` nội dung cố định `ACCOUNT_REJECTED`; trạng thái phòng không đổi.
+- **FR-009**: `JoinRoom` (người chơi) và `SubmitAnswer` bị từ chối theo cùng cách với FR-008 (`Error/unauthorized` rồi `HubException: ACCOUNT_REJECTED`) khi `Player.UserId` đang bị khóa. Khách không tốn thêm truy vấn.
 - **FR-010**: Xóa phòng `Lobby` xong thì gửi `Error { method: "JoinRoom", code: "not_found" }` tới group của phòng. Không thêm sự kiện mới.
 
 **Thao tác ghi**
@@ -152,7 +152,8 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - Người bị khóa vẫn nằm trong sĩ số phòng, nên các câu họ chưa trả lời sẽ chạy hết giờ, trừ khi chủ phòng kết thúc sớm.
 - Token phiên người chơi không có version: mở khóa xong thì dùng lại được nếu phòng còn chạy.
 - Người bị khóa có thể bỏ JWT để vào phòng làm khách, nhưng khách không nhận thưởng.
-- Kết nối mở sẵn của chủ phòng hoặc người chơi bị khóa vẫn **nhận** sự kiện cho đến khi ngắt (C1). Trận đang chạy vẫn tự kết thúc; phòng `Lobby` của chủ phòng bị khóa không bắt đầu được, admin có thể xóa.
+- Kết nối mở sẵn của chủ phòng hoặc người chơi bị khóa vẫn **nhận** sự kiện cho đến khi ngắt (C1). Phòng `Lobby` của chủ phòng bị khóa không bắt đầu được, admin có thể xóa.
+- **Khóa chủ phòng giữa trận không dừng trận.** Chủ phòng không điều khiển được nữa (kể cả kết thúc câu sớm). `GameTimerService` không kiểm tài khoản chủ phòng nên vẫn tự kết thúc câu khi hết giờ hoặc đủ người trả lời, tự chuyển câu sau 6 giây, tự kết thúc trận và tính thưởng như bình thường. Hành vi này được chấp nhận để người chơi không mất kết quả, và được chốt bằng test `Host_LockedMidMatch_TimerStillAdvancesQuestionsAndFinishesMatch` (chạy timer thật). Admin cũng không xóa được phòng này cho tới khi trận kết thúc (`room_live`).
 - Request **không phải thao tác ghi của admin** đã qua xác thực trước khi bị khóa hoặc thu quyền vẫn chạy xong. Thao tác ghi của admin được kiểm lại sau khi lấy khóa, nên hai admin **không thể** khóa lẫn nhau cùng lúc (Đ1). Nếu việc khóa hoặc thu quyền chỉ bắt đầu sau khi thao tác ghi đã giữ khóa dòng admin thì nó phải chờ, và thao tác đó vẫn hoàn tất.
 - Số trận đã kết thúc chỉ đếm phòng **còn lưu**: admin hoặc chủ phòng xóa phòng thì số này giảm.
 - Lượt AI `global` gồm cả lượt gọi lỗi, vì hệ thống chỉ hoàn lượt của user.

@@ -14,7 +14,7 @@ public sealed class AccountAccessService(IUserRepository userRepository) : IAcco
     {
         if (await GetAccessAsync(userId, tokenVersion, cancellationToken) is null)
         {
-            throw new UnauthorizedException("Phiên đăng nhập không còn hiệu lực.");
+            throw new AccountRejectedException("Tài khoản đã bị khóa hoặc phiên đăng nhập không còn hiệu lực.");
         }
     }
 }

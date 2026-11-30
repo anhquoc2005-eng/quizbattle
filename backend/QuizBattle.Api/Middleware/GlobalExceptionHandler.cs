@@ -20,7 +20,7 @@ public sealed class GlobalExceptionHandler(
         var (status, title, type) = exception switch
         {
             ConflictException => (StatusCodes.Status409Conflict, exception.Message, "https://tools.ietf.org/html/rfc9110#section-15.5.10"),
-            UnauthorizedException or SessionReplacedException => (StatusCodes.Status401Unauthorized, exception.Message, "https://tools.ietf.org/html/rfc9110#section-15.5.2"),
+            UnauthorizedException or SessionReplacedException or AccountRejectedException => (StatusCodes.Status401Unauthorized, exception.Message, "https://tools.ietf.org/html/rfc9110#section-15.5.2"),
             ForbiddenException => (StatusCodes.Status403Forbidden, exception.Message, "https://tools.ietf.org/html/rfc9110#section-15.5.4"),
             RequestValidationException => (StatusCodes.Status400BadRequest, "Dữ liệu không hợp lệ.", "https://tools.ietf.org/html/rfc9110#section-15.5.1"),
             NotFoundException => (StatusCodes.Status404NotFound, exception.Message, "https://tools.ietf.org/html/rfc9110#section-15.5.5"),

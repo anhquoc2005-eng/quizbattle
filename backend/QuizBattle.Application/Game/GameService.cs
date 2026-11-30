@@ -13,6 +13,8 @@ public sealed class GameService(
     ISessionTokenGenerator sessionTokenGenerator,
     TimeProvider timeProvider) : IGameService
 {
+    private const string AccountLockedMessage = "Tài khoản đã bị khóa.";
+
     public Task<RoomResponse> OpenRoomAsync(Guid hostUserId, string code, CancellationToken cancellationToken) =>
         gameRepository.WithLockedRoomAsync(code.ToUpperInvariant(), snapshot =>
         {
@@ -133,6 +135,12 @@ public sealed class GameService(
             throw new UnauthorizedException("Phiên không khớp với phòng này.");
         }
 
+        // Người chơi vào hub bằng token phiên (không có JWT) nên phải kiểm tài khoản ở đây; snapshot đã nạp sẵn Users.
+        if (player.UserId is { } accountId && snapshot.Users.TryGetValue(accountId, out var account) && account.LockedAt is not null)
+        {
+            throw new AccountRejectedException(AccountLockedMessage);
+        }
+
         var state = BuildRoomState(snapshot, isHost: false, playerId: player.Id, timeProvider.GetUtcNow());
         var broadcast = new PlayerJoinedDto(player.Id, player.DisplayName, LevelOf(snapshot.Users, player), AvatarOf(snapshot, player));
         return (state, broadcast, tokenHash);
@@ -238,6 +246,11 @@ public sealed class GameService(
             if (snapshot.Player.SessionTokenHash != sessionTokenHash)
             {
                 throw new SessionReplacedException("Bạn đã vào phòng từ thiết bị khác.");
+            }
+
+            if (snapshot.IsAccountLocked)
+            {
+                throw new AccountRejectedException(AccountLockedMessage);
             }
 
             if (snapshot.Question is null || snapshot.Question.Id != questionId || snapshot.Question.EndedAt is not null)

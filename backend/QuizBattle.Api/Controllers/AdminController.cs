@@ -24,10 +24,36 @@ public sealed class AdminController(IAdminService adminService) : ControllerBase
         [FromQuery] string? search = null, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default) =>
         Ok(await adminService.GetUsersAsync(search, page, pageSize, cancellationToken));
 
+    [HttpPost("users/{id:guid}/lock")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> LockUser(Guid id, AdminWriteRequest request, CancellationToken cancellationToken)
+    {
+        await adminService.LockUserAsync(GetActor(), id, request, cancellationToken);
+        return NoContent();
+    }
+
+    [HttpPost("users/{id:guid}/unlock")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UnlockUser(Guid id, AdminWriteRequest request, CancellationToken cancellationToken)
+    {
+        await adminService.UnlockUserAsync(GetActor(), id, request, cancellationToken);
+        return NoContent();
+    }
+
     [HttpGet("actions")]
     [ProducesResponseType<PagedResult<AdminActionDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<PagedResult<AdminActionDto>>> GetActions(
         [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default) =>
         Ok(await adminService.GetActionsAsync(page, pageSize, cancellationToken));
+
+    private AdminActor GetActor() => User.TryGetAccount(out var userId, out var tokenVersion)
+        ? new AdminActor(userId, tokenVersion)
+        : throw new UnauthorizedException("Phiên đăng nhập không hợp lệ.");
 }

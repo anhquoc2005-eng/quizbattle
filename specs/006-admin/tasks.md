@@ -66,15 +66,36 @@ Tách hai lần push: **4a** (T022 và phần Danh sách của T025), **4b** (ph
 **Quy tắc test đồng thời (4b)**: không dùng `Task.Delay` để chờ, chỉ đồng bộ bằng barrier/hook hoặc `pg_blocking_pids`. Mỗi test đồng thời chạy ít nhất 20 vòng ở bản không mutation; báo số vòng và số lần `40P01` (phải bằng 0).
 
 - [x] T022 `GET /api/admin/users`: `ILIKE` có escape, phân trang, thứ tự ổn định; DTO không có `PasswordHash`/`TokenVersion`. (QĐ3b, QĐ5)
-- [ ] T023 Khung transaction cho thao tác lên user trong `AdminRepository`: khóa cả hai dòng theo `Id` → **kiểm lại dòng admin** (`Role`, `LockedAt`, `TokenVersion = tv`; không đạt → 403 `admin_revoked`) → kiểm RequestId → 404 → nghiệp vụ → ghi dữ liệu và nhật ký → commit; bắt lỗi `IX_AdminActions_RequestId`. Thêm cờ/hook `internal`: `UseRowLocks`, `LockAdminRow`, `BeforeWrite`, `BeforeCommit`. (QĐ1, QĐ3d, QĐ4, C9, Đ1)
-- [ ] T024 Endpoint khóa/mở khóa và kiểm đầu vào: `invalid_request_id`, `cannot_target_self`, `already_locked`, `not_locked`. (QĐ2, QĐ3b, C8)
-- [ ] T025 Test `Http/AdminUsersHttpTests.cs`:
+- [x] T023 Khung transaction cho thao tác lên user trong `AdminRepository`: khóa cả hai dòng theo `Id` → **kiểm lại dòng admin** (`Role`, `LockedAt`, `TokenVersion = tv`; không đạt → 403 `admin_revoked`) → kiểm RequestId → 404 → nghiệp vụ → ghi dữ liệu và nhật ký → commit; bắt lỗi `IX_AdminActions_RequestId`. Thêm cờ/hook `internal`: `UseRowLocks`, `LockAdminRow`, `BeforeWrite`, `BeforeCommit`. (QĐ1, QĐ3d, QĐ4, C9, Đ1)
+- [x] T024 Endpoint khóa/mở khóa và kiểm đầu vào: `invalid_request_id`, `cannot_target_self`, `already_locked`, `not_locked`. (QĐ2, QĐ3b, C8)
+- [x] T025 Test `Http/AdminUsersHttpTests.cs` (danh sách) và `Http/AdminLockHttpTests.cs` (khóa/mở khóa và các test mất quyền qua HTTP của T026):
   - Danh sách: `Users_Anonymous401_User403_Admin200`; `Users_SearchEmailOrName_IsCaseInsensitive`; `Users_SearchWildcards_AreLiteral`; `Users_Pagination_IsStable`; `Users_InvalidSearchOrPage_Returns400WithCode`; `Users_Response_HasExpectedFieldsAndNoSecrets`.
-    - **Xong ở 4a**: 6 test; toàn bộ 718/718 xanh, 0 bỏ qua. Thêm ngoài spec: từ khóa có ký tự NUL (`%00`) trả 400 `invalid_search`, vì Postgres không nhận ký tự này.
+    - **Xong ở 4a** (`1a1436d`, CI xanh): 6 test; toàn bộ 718/718 xanh, 0 bỏ qua. Thêm ngoài spec: từ khóa có ký tự NUL (`%00`) trả 400 `invalid_search`, vì Postgres không nhận ký tự này.
   - Khóa/mở khóa: `LockUnlock_Anonymous401_User403_Admin204`; `Lock_OldTokenRejectedOnNextRequest`; `Unlock_KeepsVersion_OldTokenStillRejected`; `Lock_AnotherAdmin_Succeeds`; `Lock_Self_Returns409CannotTargetSelf`; `Lock_AlreadyLockedOrUnlock_NotLocked_Returns409WithoutActionOrVersionChange`; `LockUnlock_UnknownUser_Returns404`; `LockUnlock_MissingOrEmptyRequestId_Returns400`; `LockUnlock_Success_WritesOneAction`. (QĐ2, QĐ3b, QĐ4, QĐ5, C8)
-- [ ] T026 Test `Integration/AdminUserTransactionTests.cs`: `Write_FailsBeforeCommit_LeavesNoActionAndNoChange`; `Lock_SameRequestId_ReturnsDuplicateRequest` (tuần tự và đồng thời: một dòng nhật ký, version tăng đúng một lần); `DuplicateRequestId_TwoAdminsDifferentTargets_OneSucceedsOne409` (bên thua không đổi dữ liệu); `FailedRequest_DoesNotConsumeRequestId`; `CrossAdmins_ManyRounds_NoDeadlock` (gọi repository trực tiếp, không qua xác thực; mỗi vòng đặt lại trạng thái, đúng một bên thành công, bên kia `admin_revoked`); `CrossAdmins_TargetOnlyLock_Deadlocks`.
-  - Kiểm lại quyền, qua HTTP và dựng theo `plan.md` (M16): `MutualLock_BothPastAuth_One204One403AdminRevoked` (đúng một bên bị khóa, một dòng nhật ký, không có `40P01`); `UserAction_AdminRevokedWhileWaiting_Returns403AdminRevoked` (ba trường hợp: thu quyền, đặt `LockedAt`, chỉ đổi version; không đổi dữ liệu, không có nhật ký). (QĐ1, QĐ4, C9, Đ1)
-- [ ] T027 Chạy mutation **M16** (bỏ cả bước, rồi bỏ lần lượt từng điều kiện), **M4**, **M6**, **M7** (phần khóa user), **M8** và **M5** (phần khóa user). (QĐ2, QĐ4, C9)
+- [x] T026 Test `Integration/AdminUserTransactionTests.cs`: `Write_FailsBeforeCommit_LeavesNoActionAndNoChange`; `Lock_SameRequestId_ReturnsDuplicateRequest` (tuần tự) và `Lock_SameRequestIdConcurrently_OneAppliedOneDuplicateRequest` (đồng thời): một dòng nhật ký, version tăng đúng một lần; `DuplicateRequestId_TwoAdminsDifferentTargets_OneSucceedsOne409` (bên thua không đổi dữ liệu); `FailedRequest_DoesNotConsumeRequestId`; `CrossAdmins_ManyRounds_NoDeadlock` (gọi repository trực tiếp, không qua xác thực; mỗi vòng đặt lại trạng thái, đúng một bên thành công, bên kia `admin_revoked`); `CrossAdmins_TargetOnlyLock_Deadlocks`.
+  - Kiểm lại quyền, qua HTTP và dựng theo `plan.md` (M16): `MutualLock_BothPastAuth_One204One403AdminRevoked` (đúng một bên bị khóa, một dòng nhật ký, không có `40P01`); `UserAction_AdminRevokedWhileWaiting_Returns403AdminRevoked` (ba trường hợp: thu quyền, đặt `LockedAt`, chỉ đổi version; không đổi dữ liệu, không có nhật ký); thêm `UserAction_AdminRevokedWhileWaitingOnTargetRow_Returns403AdminRevoked`: request chờ ở dòng **đích** với snapshot cũ, quyền bị thu ở dòng admin, câu khóa vẫn phải đọc bản mới nhất. (QĐ1, QĐ4, C9, Đ1)
+  - Số vòng và số lần `40P01` ở bản không mutation (đếm ngay tại lệnh SQL bằng `DeadlockCounter`; không dùng `Task.Delay`):
+
+    | Test | Số vòng | `40P01` |
+    |---|---|---|
+    | `Lock_SameRequestIdConcurrently…` | 20 | 0 |
+    | `DuplicateRequestId_TwoAdminsDifferentTargets…` | 20 | 0 |
+    | `CrossAdmins_ManyRounds_NoDeadlock` | 50 | 0 |
+    | `MutualLock_BothPastAuth…` | 20 | 0 |
+    | `UserAction_AdminRevokedWhileWaiting…` | 60 (3 cách mất quyền × 20) | 0 |
+    | `UserAction_AdminRevokedWhileWaitingOnTargetRow…` | 60 (3 × 20) | 0 |
+
+    Đối chứng: `CrossAdmins_TargetOnlyLock_Deadlocks` cố tình tạo deadlock trong 1 vòng và đếm được đúng 1 lỗi `40P01`.
+- [x] T027 Chạy mutation **M16** (bỏ cả bước, rồi bỏ lần lượt từng điều kiện), **M4**, **M6**, **M7** (phần khóa user), **M8** và **M5** (phần khóa user). (QĐ2, QĐ4, C9)
+  - Kết quả (mỗi lần chạy 19 test; gốc và sau khi khôi phục đều 19/19 xanh, mã băm file khớp):
+    - **M16a** (bỏ cả bước): đỏ `MutualLock` (cả hai 204), `CrossAdmins_ManyRounds` (cả hai thành công) và hai test `UserAction_AdminRevoked…` (204 thay vì 403).
+    - **M16b/c/d** (bỏ riêng `Role`/`LockedAt`/`TokenVersion`): hai test `UserAction_AdminRevoked…` đỏ, đúng ở trường hợp của điều kiện bị bỏ. `MutualLock` **vẫn xanh** vì khóa đổi cả `LockedAt` lẫn version, nên hai điều kiện che nhau (và `Role` không đổi).
+    - **M4a** (nhật ký commit trước, ở transaction riêng): `Write_FailsBeforeCommit` còn 1 dòng nhật ký. Bốn test khác cũng đỏ vì mutation nhả khóa sớm. Lần chạy đầu M4a không chạy do lỗi script; đã sửa và chạy lại.
+    - **M4b** (nhật ký ghi sau khi đã commit thay đổi): `DuplicateRequestId_TwoAdmins` thấy tài khoản của bên thua vẫn bị khóa. `Write_FailsBeforeCommit` chỉ đỏ ở bước kiểm "đã ghi nhật ký trước khi lỗi"; riêng phần kiểm sau rollback không bắt được.
+    - **M5** (khóa): chỉ đỏ `Lock_Self` (204 thay vì 409). Phần Xu/XP chạy ở đợt 6.
+    - **M6** (mặc định chỉ khóa dòng đích): `CrossAdmins_ManyRounds` và `MutualLock` báo `40P01` ngay vòng 1; `UserAction_AdminRevokedWhileWaiting` đỏ vì đọc dòng admin không khóa nên thấy quyền cũ. Đã thêm bước kiểm `40P01` trước khi kiểm kết quả mỗi vòng, vì lần chạy đầu chỉ báo sai loại lỗi.
+    - **M7** (khóa): hai test `Lock_SameRequestId…` nhận `already_locked` thay vì `duplicate_request`. Phần xóa phòng chạy ở đợt 7.
+    - **M8**: chỉ đỏ `DuplicateRequestId_TwoAdmins` (`DbUpdateException` thay vì 409).
 - [ ] T028 **Checkpoint**: commit `feat: quản trị tài khoản và khóa, mở khóa có nhật ký`, push, CI xanh.
 
 ## Đợt 5: Chặn tài khoản bị khóa trong SignalR

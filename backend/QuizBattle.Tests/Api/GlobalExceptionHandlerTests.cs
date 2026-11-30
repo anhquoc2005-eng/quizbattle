@@ -28,6 +28,16 @@ public sealed class GlobalExceptionHandlerTests
     }
 
     [Fact]
+    public async Task GlobalExceptionHandler_Forbidden_Returns403WithCode()
+    {
+        var (problem, status) = await HandleAsync(new ForbiddenException("Tài khoản đã bị khóa.", "ACCOUNT_LOCKED"));
+
+        Assert.Equal(StatusCodes.Status403Forbidden, status);
+        Assert.Equal("Tài khoản đã bị khóa.", problem.Title);
+        Assert.Equal("ACCOUNT_LOCKED", problem.Extensions["code"]);
+    }
+
+    [Fact]
     public async Task GlobalExceptionHandler_SessionReplaced_Returns401WithCode()
     {
         var (problem, status) = await HandleAsync(new SessionReplacedException("Bạn đã vào phòng từ thiết bị khác."));

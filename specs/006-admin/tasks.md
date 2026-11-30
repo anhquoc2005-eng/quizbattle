@@ -22,19 +22,24 @@
 - [x] T005 Cập nhật bất biến ở `TestHelpers/XpInvariant.cs` (cộng `XpAdjustments.Delta`), `CLAUDE.md:60` (ba nguồn; thao tác admin khóa cả admin và user đích theo `Id`) và chú thích trong `ProfileRewardsTests.cs`. Tìm toàn repo (trừ `specs/001`–`005`) để không sót mô tả cũ. (QĐ3d)
 - [x] T006 Test `XpInvariantTests`: `XpInvariant_ThreeSources_Holds` (delta dương và âm) và `XpInvariant_TotalXpMissingAdjustment_Fails` (chứng minh helper có kiểm nguồn thứ ba). (QĐ3d)
   - Kết quả đợt 1: build Release 0 cảnh báo; 675/675 test xanh, 0 bỏ qua (Postgres thật); `has-pending-model-changes` báo không lệch. SQL idempotent từ `AddPracticeMode`: đúng một `DROP` (`CK_CoinTransactions_ReasonShape`), lệnh schema kế tiếp là `ADD` cùng tên, trong cùng một cặp `START TRANSACTION`/`COMMIT`; RLS bật cho cả hai bảng. Thêm ngoài danh sách T004: chữ thường của role, hình dạng hợp lệ, hành động lạ, `AdminAdjustment` gắn phòng, hai dòng sổ cái cho một nhật ký, xóa nhật ký đã có dòng sổ cái.
-- [ ] T007 **Checkpoint**: commit `feat: schema quản trị và bất biến XP ba nguồn`, push, CI xanh.
+- [x] T007 **Checkpoint**: commit `feat: schema quản trị và bất biến XP ba nguồn`, push, CI xanh.
+  - CI xanh trên `7555bc5`. Đã áp `AddAdmin` vào DB dev (`localhost:5433/quizbattle`) bằng `--connection` tường minh; lịch sử migration trước kết thúc ở `20261121094752_AddPracticeMode`, sau có `20261130100606_AddAdmin`.
 
 ## Đợt 2: TokenVersion và khóa đăng nhập
 
-- [ ] T008 `TokenService` thêm claim `tv`; cập nhật `TokenServiceTests` để kiểm `tv` và xác nhận JWT **không có** claim role. (QĐ1, QĐ2)
-- [ ] T009 Thêm `IAccountAccessService` (`GetAccessAsync`, `EnsureActiveAsync`) dùng **một** hàm so `LockedAt` và version; thêm truy vấn projection theo khóa chính vào `IUserRepository`/`UserRepository`; cập nhật `FakeUserRepository`. (QĐ2, C1)
-- [ ] T010 `OnTokenValidated` gọi service, đặt role hoặc cờ từ chối vào `HttpContext.Items` qua `AccountAccessItems`; thiếu `tv` = 0, `tv` không phải số nguyên = từ chối; không bắt lỗi DB. (QĐ1, QĐ2, C4)
-- [ ] T011 Thêm `ForbiddenException` (có `Code`), map sang 403 trong `GlobalExceptionHandler`. `AuthService` kiểm mật khẩu trước, rồi mới trả `ACCOUNT_LOCKED`. Unit test trong `AuthServiceTests`: `Login_LockedCorrectPassword_ThrowsAccountLocked`; `Login_LockedWrongPassword_ThrowsSameUnauthorizedAsBefore`. (QĐ2)
-- [ ] T012 Test `Http/AccountAccessHttpTests.cs`. Phần khóa dùng SQL vì chưa có API; token không có `tv` do helper trong test tự ký:
+- [x] T008 `TokenService` thêm claim `tv`; cập nhật `TokenServiceTests` để kiểm `tv` và xác nhận JWT **không có** claim role. (QĐ1, QĐ2)
+- [x] T009 Thêm `IAccountAccessService` (`GetAccessAsync`, `EnsureActiveAsync`) dùng **một** hàm so `LockedAt` và version; thêm truy vấn projection theo khóa chính vào `IUserRepository`/`UserRepository`; cập nhật `FakeUserRepository`. (QĐ2, C1)
+- [x] T010 `OnTokenValidated` gọi service, đặt role hoặc cờ từ chối vào `HttpContext.Items` qua `AccountAccessItems`; thiếu `tv` = 0, `tv` không phải số nguyên = từ chối; không bắt lỗi DB. (QĐ1, QĐ2, C4)
+- [x] T011 Thêm `ForbiddenException` (có `Code`), map sang 403 trong `GlobalExceptionHandler`. `AuthService` kiểm mật khẩu trước, rồi mới trả `ACCOUNT_LOCKED`. Unit test trong `AuthServiceTests`: `Login_LockedCorrectPassword_ThrowsAccountLocked`; `Login_LockedWrongPassword_ThrowsSameUnauthorizedAsBefore`. (QĐ2)
+- [x] T012 Test `Http/AccountAccessHttpTests.cs`. Phần khóa dùng SQL vì chưa có API; token không có `tv` do helper trong test tự ký:
   - Version: `OldToken_AfterLockThenUnlock_Returns401`, `NewToken_AfterUnlock_Returns200`, `LockedAtSetBySqlOnly_Returns401`, `TokenVersionChangedOnly_Returns401`.
   - Thiếu hoặc sai claim: `TokenWithoutVersion_ActiveUserVersionZero_Returns200`, `TokenWithoutVersion_LockedUser_Returns401`, `TokenWithoutVersion_AfterLockThenUnlock_Returns401`, `TokenWithInvalidVersion_Returns401`.
-  - Khác: `DeletedUserToken_Returns401`; `LoginLocked_CorrectPassword_Returns403AccountLocked`; `LoginLocked_WrongPassword_Returns401WithoutLockInfo`; `CreatePlayer_LockedToken_Returns401TokenInvalidAndCreatesNoPlayer`; `AccessCheckDatabaseError_Returns500Not401` (thay service bằng lớp giả ném lỗi); `AuthenticatedRequest_RunsExactlyOneAccessQuery` và `AnonymousRequest_RunsNoAccessQuery` (đếm số lần gọi service). (QĐ2, C4)
-- [ ] T013 Chạy mutation **M1, M10, M11**. (QĐ2, C4)
+  - Khác: `DeletedUserToken_Returns401`; `LoginLocked_CorrectPassword_Returns403AccountLocked`; `LoginLocked_WrongPassword_Returns401WithoutLockInfo`; `CreatePlayer_LockedToken_Returns401TokenInvalidAndCreatesNoPlayer`; `AccessCheckDatabaseError_Returns500Not401` (thay service bằng lớp giả ném lỗi); `AuthenticatedRequest_RunsExactlyOneAccessQueryEachTime` và `AnonymousRequest_RunsNoAccessQuery` (đếm lệnh SQL thật bằng interceptor, chặt hơn đếm số lần gọi service). (QĐ2, C4)
+- [x] T013 Chạy mutation **M1, M10, M11**. (QĐ2, C4)
+  - Kết quả (mỗi lần chạy 22 test `AccountAccess*`; gốc và sau khi khôi phục đều 22/22 xanh, mã băm file khớp):
+    - **M1**: đỏ `OldToken_AfterLockThenUnlock`, `TokenVersionChangedOnly`, `TokenWithoutVersion_AfterLockThenUnlock` và 2 trường hợp unit test.
+    - **M10**: chỉ đỏ `TokenWithoutVersion_AfterLockThenUnlock`. `TokenWithoutVersion_LockedUser` vẫn xanh vì bị `LockedAt` che, đúng như dự đoán.
+    - **M11**: đỏ `LockedAtSetBySqlOnly` và 1 trường hợp unit test.
 - [ ] T014 **Checkpoint**: commit `feat: khóa tài khoản có hiệu lực ngay bằng TokenVersion`, push, CI xanh.
 
 ## Đợt 3: Policy admin, rate limit và nhật ký chỉ đọc

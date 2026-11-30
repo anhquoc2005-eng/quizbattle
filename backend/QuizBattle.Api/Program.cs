@@ -86,6 +86,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
                 return Task.CompletedTask;
             },
+
+            // Chữ ký và hạn đã hợp lệ: kiểm thêm tài khoản trong DB để khóa tài khoản có hiệu lực ngay ở request kế tiếp.
+            OnTokenValidated = AccountAccessItems.OnTokenValidatedAsync,
         };
     });
 builder.Services.AddAuthorization();

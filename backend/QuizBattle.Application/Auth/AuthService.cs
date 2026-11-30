@@ -45,6 +45,12 @@ public sealed class AuthService(
             throw new UnauthorizedException(LoginFailedMessage);
         }
 
+        // Chỉ kiểm sau khi đúng mật khẩu: người không biết mật khẩu không dò được email nào đã đăng ký hay bị khóa.
+        if (user.LockedAt is not null)
+        {
+            throw new ForbiddenException("Tài khoản đã bị khóa.", "ACCOUNT_LOCKED");
+        }
+
         return BuildResponse(user);
     }
 

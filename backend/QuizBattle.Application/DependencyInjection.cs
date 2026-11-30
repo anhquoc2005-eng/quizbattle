@@ -19,6 +19,7 @@ public static class DependencyInjection
     {
         services.AddScoped<IHealthService, HealthService>();
         services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<IAccountAccessService, AccountAccessService>();
         services.AddScoped<IRoomService, RoomService>();
         services.AddScoped<IQuestionService, QuestionService>();
         services.AddScoped<IGameService, GameService>();

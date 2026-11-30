@@ -9,6 +9,9 @@ public interface IUserRepository
 
     Task<User?> FindByIdAsync(Guid id, CancellationToken cancellationToken);
 
+    /// <summary>Chỉ đọc các cột cần để kiểm quyền, theo khóa chính (chạy ở mỗi request có JWT). Null nếu không có tài khoản.</summary>
+    Task<AccountAccess?> GetAccessAsync(Guid id, CancellationToken cancellationToken);
+
     /// <summary>Lưu user mới. Ném ConflictException nếu email đã tồn tại (bắt unique violation 23505 ở đây).</summary>
     Task AddAsync(User user, CancellationToken cancellationToken);
 

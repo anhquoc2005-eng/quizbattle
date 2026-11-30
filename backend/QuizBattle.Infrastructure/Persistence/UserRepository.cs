@@ -16,6 +16,12 @@ public sealed class UserRepository(AppDbContext db) : IUserRepository
     public Task<User?> FindByIdAsync(Guid id, CancellationToken cancellationToken) =>
         db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == id, cancellationToken);
 
+    public Task<AccountAccess?> GetAccessAsync(Guid id, CancellationToken cancellationToken) =>
+        db.Users.AsNoTracking()
+            .Where(u => u.Id == id)
+            .Select(u => new AccountAccess(u.LockedAt, u.TokenVersion, u.Role))
+            .SingleOrDefaultAsync(cancellationToken);
+
     public async Task AddAsync(User user, CancellationToken cancellationToken)
     {
         db.Users.Add(user);

@@ -1,3 +1,5 @@
+using QuizBattle.Domain.Enums;
+
 namespace QuizBattle.Domain.Entities;
 
 public sealed class User
@@ -13,11 +15,22 @@ public sealed class User
 
     public DateTimeOffset CreatedAt { get; set; }
 
-    /// <summary>Tổng XP, chỉ tăng. Cấp độ suy ra bằng LevelCalculator, không lưu cột.</summary>
+    /// <summary>
+    /// Tổng XP, không âm; luôn bằng tổng MatchRewards.Xp + PracticeAnswers.XpAwarded + XpAdjustments.Delta. Có thể giảm khi
+    /// admin chỉnh XP. Cấp độ suy ra bằng LevelCalculator, không lưu cột.
+    /// </summary>
     public int TotalXp { get; set; }
 
     /// <summary>Số dư Xu, không âm; luôn bằng tổng CoinTransactions của người dùng.</summary>
     public int CoinBalance { get; set; }
+
+    public UserRole Role { get; set; }
+
+    /// <summary>Thời điểm bị khóa; null nghĩa là không bị khóa.</summary>
+    public DateTimeOffset? LockedAt { get; set; }
+
+    /// <summary>Tăng mỗi lần khóa (mở khóa không giảm) để JWT phát hành trước đó mất hiệu lực vĩnh viễn.</summary>
+    public int TokenVersion { get; set; }
 
     public ICollection<Room> HostedRooms { get; set; } = [];
 }

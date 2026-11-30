@@ -4,7 +4,7 @@ using QuizBattle.Tests.TestHelpers;
 
 namespace QuizBattle.Tests.Integration;
 
-/// <summary>Bất biến XP hai nguồn (trận + ôn tập) và độ nhạy của chính helper <see cref="XpInvariant"/>.</summary>
+/// <summary>Bất biến XP ba nguồn (trận + ôn tập + admin chỉnh) và độ nhạy của chính helper <see cref="XpInvariant"/>.</summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class XpInvariantTests(DatabaseFixture fixture)
 {
@@ -24,8 +24,30 @@ public sealed class XpInvariantTests(DatabaseFixture fixture)
     [RequiresDatabaseFact]
     public async Task XpInvariant_TotalXpMissingPracticeXp_Fails()
     {
-        // TotalXp chỉ tính XP trận (80): bất biến cũ sẽ đúng, bất biến hai nguồn phải bắt được.
+        // TotalXp chỉ tính XP trận (80): bỏ sót nguồn ôn tập thì bất biến phải bắt được.
         var user = await SeedAsync(totalXp: 80, dailyDay1: 8, dailyDay2: 5);
+
+        await using var db = fixture.CreateContext();
+        await Assert.ThrowsAnyAsync<Xunit.Sdk.XunitException>(() => XpInvariant.AssertAsync(db, [user.Id]));
+    }
+
+    [RequiresDatabaseFact]
+    public async Task XpInvariant_ThreeSources_Holds()
+    {
+        // 93 XP từ trận và ôn tập, admin cộng 30 rồi trừ 50 = 73.
+        var user = await SeedAsync(totalXp: 73, dailyDay1: 8, dailyDay2: 5);
+        await AddAdjustmentsAsync(user.Id, 30, -50);
+
+        await using var db = fixture.CreateContext();
+        await XpInvariant.AssertAsync(db, [user.Id]);
+    }
+
+    [RequiresDatabaseFact]
+    public async Task XpInvariant_TotalXpMissingAdjustment_Fails()
+    {
+        // TotalXp vẫn là 93 dù có dòng chỉnh -20: helper chỉ cộng hai nguồn cũ thì test này đỏ.
+        var user = await SeedAsync(totalXp: 93, dailyDay1: 8, dailyDay2: 5);
+        await AddAdjustmentsAsync(user.Id, 30, -50);
 
         await using var db = fixture.CreateContext();
         await Assert.ThrowsAnyAsync<Xunit.Sdk.XunitException>(() => XpInvariant.AssertAsync(db, [user.Id]));
@@ -79,6 +101,32 @@ public sealed class XpInvariantTests(DatabaseFixture fixture)
 
         await db.SaveChangesAsync();
         return user;
+    }
+
+    private async Task AddAdjustmentsAsync(Guid userId, params int[] deltas)
+    {
+        await using var db = fixture.CreateContext();
+        var adminId = Guid.NewGuid();
+        db.Users.Add(new User
+        {
+            Id = adminId, Email = $"{adminId:N}@test.local", PasswordHash = "h", DisplayName = "Admin",
+            CreatedAt = DateTimeOffset.UtcNow, Role = UserRole.Admin,
+        });
+        foreach (var delta in deltas)
+        {
+            var action = new AdminAction
+            {
+                Id = Guid.NewGuid(), RequestId = Guid.NewGuid(), AdminUserId = adminId, Action = AdminActionType.AdjustXp,
+                TargetUserId = userId, Amount = delta, Note = "Chỉnh thử", CreatedAt = DateTimeOffset.UtcNow,
+            };
+            db.AdminActions.Add(action);
+            db.XpAdjustments.Add(new XpAdjustment
+            {
+                Id = Guid.NewGuid(), UserId = userId, Delta = delta, AdminActionId = action.Id, CreatedAt = DateTimeOffset.UtcNow,
+            });
+        }
+
+        await db.SaveChangesAsync();
     }
 
     private static PracticeAnswer Answer(Guid userId, DateOnly day, int xp, PracticeXpReason? reason) => new()

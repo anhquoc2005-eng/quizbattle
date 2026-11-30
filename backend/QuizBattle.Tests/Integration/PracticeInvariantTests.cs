@@ -10,7 +10,7 @@ using Xunit.Abstractions;
 
 namespace QuizBattle.Tests.Integration;
 
-/// <summary>Bất biến XP hai nguồn, rollback, nửa đêm VN, và ôn tập đồng thời với kết thúc trận của cùng một user (FR-007, FR-015).</summary>
+/// <summary>Bất biến XP khi ôn tập, rollback, nửa đêm VN, và ôn tập đồng thời với kết thúc trận của cùng một user (FR-007, FR-015).</summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class PracticeInvariantTests(DatabaseFixture fixture, ITestOutputHelper output)
 {

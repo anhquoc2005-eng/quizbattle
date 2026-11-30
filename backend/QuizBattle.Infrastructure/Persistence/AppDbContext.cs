@@ -33,6 +33,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
     public DbSet<PracticeXpDaily> PracticeXpDailies => Set<PracticeXpDaily>();
 
+    public DbSet<AdminAction> AdminActions => Set<AdminAction>();
+
+    public DbSet<XpAdjustment> XpAdjustments => Set<XpAdjustment>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         // Mỗi entity có một lớp cấu hình riêng (IEntityTypeConfiguration) trong project này.

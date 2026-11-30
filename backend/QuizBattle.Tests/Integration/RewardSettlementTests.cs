@@ -79,7 +79,7 @@ public sealed class RewardSettlementTests(DatabaseFixture fixture)
         }
     }
 
-    // Bất biến sổ cái (TotalXp = XP trận + XP ôn tập, CoinBalance = tổng sổ Xu) cho từng tài khoản: dùng chung XpInvariant.
+    // Bất biến sổ cái (TotalXp = XP trận + XP ôn tập + XP admin chỉnh, CoinBalance = tổng sổ Xu) cho từng tài khoản: dùng chung XpInvariant.
     private async Task AssertInvariantsAsync(IEnumerable<Guid> userIds)
     {
         await using var db = fixture.CreateContext();

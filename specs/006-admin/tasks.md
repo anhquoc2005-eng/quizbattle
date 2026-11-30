@@ -49,13 +49,14 @@
 ## Đợt 4: Danh sách user, khóa và mở khóa
 
 - [ ] T022 `GET /api/admin/users`: `ILIKE` có escape, phân trang, thứ tự ổn định; DTO không có `PasswordHash`/`TokenVersion`. (QĐ3b, QĐ5)
-- [ ] T023 Khung transaction cho thao tác lên user trong `AdminRepository`: khóa cả hai dòng theo `Id` → kiểm RequestId → 404 → nghiệp vụ → ghi dữ liệu và nhật ký → commit; bắt lỗi `IX_AdminActions_RequestId`. Thêm cờ/hook `internal`: `UseRowLocks`, `LockAdminRow`, `BeforeWrite`, `BeforeCommit`. (QĐ3d, QĐ4, C9)
+- [ ] T023 Khung transaction cho thao tác lên user trong `AdminRepository`: khóa cả hai dòng theo `Id` → **kiểm lại dòng admin** (`Role`, `LockedAt`, `TokenVersion = tv`; không đạt → 403 `admin_revoked`) → kiểm RequestId → 404 → nghiệp vụ → ghi dữ liệu và nhật ký → commit; bắt lỗi `IX_AdminActions_RequestId`. Thêm cờ/hook `internal`: `UseRowLocks`, `LockAdminRow`, `BeforeWrite`, `BeforeCommit`. (QĐ1, QĐ3d, QĐ4, C9, Đ1)
 - [ ] T024 Endpoint khóa/mở khóa và kiểm đầu vào: `invalid_request_id`, `cannot_target_self`, `already_locked`, `not_locked`. (QĐ2, QĐ3b, C8)
 - [ ] T025 Test `Http/AdminUsersHttpTests.cs`:
   - Danh sách: `Users_Anonymous401_User403_Admin200`; `Users_SearchEmailOrName_IsCaseInsensitive`; `Users_SearchWildcards_AreLiteral`; `Users_Pagination_IsStable`; `Users_InvalidSearchOrPage_Returns400WithCode`; `Users_Response_HasNoSecrets`.
   - Khóa/mở khóa: `LockUnlock_Anonymous401_User403_Admin204`; `Lock_OldTokenRejectedOnNextRequest`; `Unlock_KeepsVersion_OldTokenStillRejected`; `Lock_AnotherAdmin_Succeeds`; `Lock_Self_Returns409CannotTargetSelf`; `Lock_AlreadyLockedOrUnlock_NotLocked_Returns409WithoutActionOrVersionChange`; `LockUnlock_UnknownUser_Returns404`; `LockUnlock_MissingOrEmptyRequestId_Returns400`; `LockUnlock_Success_WritesOneAction`. (QĐ2, QĐ3b, QĐ4, QĐ5, C8)
-- [ ] T026 Test `Integration/AdminUserTransactionTests.cs`: `Write_FailsBeforeCommit_LeavesNoActionAndNoChange`; `Lock_SameRequestId_ReturnsDuplicateRequest` (tuần tự và đồng thời: một dòng nhật ký, version tăng đúng một lần); `DuplicateRequestId_TwoAdminsDifferentTargets_OneSucceedsOne409` (bên thua không đổi dữ liệu); `FailedRequest_DoesNotConsumeRequestId`; `CrossAdmins_ManyRounds_NoDeadlock` (gọi repository trực tiếp, không qua xác thực); `CrossAdmins_TargetOnlyLock_Deadlocks`. (QĐ4, C9)
-- [ ] T027 Chạy mutation **M4**, **M6**, **M7** (phần khóa user), **M8** và **M5** (phần khóa user). (QĐ2, QĐ4, C9)
+- [ ] T026 Test `Integration/AdminUserTransactionTests.cs`: `Write_FailsBeforeCommit_LeavesNoActionAndNoChange`; `Lock_SameRequestId_ReturnsDuplicateRequest` (tuần tự và đồng thời: một dòng nhật ký, version tăng đúng một lần); `DuplicateRequestId_TwoAdminsDifferentTargets_OneSucceedsOne409` (bên thua không đổi dữ liệu); `FailedRequest_DoesNotConsumeRequestId`; `CrossAdmins_ManyRounds_NoDeadlock` (gọi repository trực tiếp, không qua xác thực; mỗi vòng đặt lại trạng thái, đúng một bên thành công, bên kia `admin_revoked`); `CrossAdmins_TargetOnlyLock_Deadlocks`.
+  - Kiểm lại quyền, qua HTTP và dựng theo `plan.md` (M16): `MutualLock_BothPastAuth_One204One403AdminRevoked` (đúng một bên bị khóa, một dòng nhật ký, không có `40P01`); `UserAction_AdminRevokedWhileWaiting_Returns403AdminRevoked` (ba trường hợp: thu quyền, đặt `LockedAt`, chỉ đổi version; không đổi dữ liệu, không có nhật ký). (QĐ1, QĐ4, C9, Đ1)
+- [ ] T027 Chạy mutation **M16** (bỏ cả bước, rồi bỏ lần lượt từng điều kiện), **M4**, **M6**, **M7** (phần khóa user), **M8** và **M5** (phần khóa user). (QĐ2, QĐ4, C9)
 - [ ] T028 **Checkpoint**: commit `feat: quản trị tài khoản và khóa, mở khóa có nhật ký`, push, CI xanh.
 
 ## Đợt 5: Chặn tài khoản bị khóa trong SignalR
@@ -86,11 +87,11 @@
 ## Đợt 7: Tra cứu và xóa phòng
 
 - [ ] T042 `GET /api/admin/rooms/{code}`: chuẩn hóa mã sang chữ hoa, dùng projection, không trả câu hỏi hay đáp án. (QĐ3c, C3)
-- [ ] T043 `DELETE /api/admin/rooms/{code}?requestId=`: khóa `Room` → kiểm RequestId → 404 → kiểm trạng thái → xóa và ghi nhật ký → commit. Giữ nguyên luồng xóa của chủ phòng. (QĐ3c, QĐ4, C9, Đ3)
+- [ ] T043 `DELETE /api/admin/rooms/{code}?requestId=`: khóa `Room` → `SELECT` dòng admin `FOR SHARE` và **kiểm lại** như T023 → kiểm RequestId → 404 → kiểm trạng thái → xóa và ghi nhật ký → commit. Giữ nguyên luồng xóa của chủ phòng. (QĐ1, QĐ3c, QĐ4, C9, Đ1, Đ3)
 - [ ] T044 `GameBroadcaster.RoomDeletedAsync`: chỉ gửi sau khi commit và khi trạng thái trước khi xóa là `Lobby`; dùng `Error` có sẵn; lỗi gửi chỉ ghi log. Unit test trong `GameBroadcasterTests`: `RoomDeleted_SendsJoinRoomNotFoundToRoomGroup`; `RoomDeleted_SendFails_DoesNotThrow`. (QĐ3c)
 - [ ] T045 Test `Http/AdminRoomsHttpTests.cs`: `LookupAndDelete_Anonymous401_User403_AdminSuccess`; `Lookup_UnknownRoom_Returns404`; `Lookup_LowercaseCode_Works`; `Delete_DraftLobbyFinished_Returns204AndWritesAction`; `Delete_InProgress_Returns409RoomLiveWithoutAction`; `Delete_UnknownRoom_Returns404`; `DeleteRoom_SameRequestId_ReturnsDuplicateRequest` (tuần tự và đồng thời); `Delete_MissingOrEmptyRequestId_Returns400`; `DeleteLobby_ConnectedHostAndPlayer_ReceiveJoinRoomNotFound` (WebSocket thật); `DeleteFailed_DoesNotBroadcast`. (QĐ3c, QĐ4, QĐ5)
-- [ ] T046 Test `Integration/AdminRoomDeletionTests.cs`: `DeleteFinishedRoom_WithRewardsAndPractice_KeepsInvariants` (kiểm `XpInvariant` trước và sau; đủ dòng `MatchRewards`, `CoinTransactions`, `PracticeSessions`, `PracticeAnswers`; các FK thành NULL; nhật ký còn mã phòng); `DeleteRoom_BecomesInProgressWhileWaiting_Returns409`; `DeleteRoom_FailsBeforeCommit_KeepsRoomAndNoAction`. (QĐ3c, QĐ4)
-- [ ] T047 Chạy mutation **M7** (phần xóa phòng), **M15** và **M4** (phần xóa phòng). (QĐ3c, QĐ4, C9)
+- [ ] T046 Test `Integration/AdminRoomDeletionTests.cs`: `DeleteFinishedRoom_WithRewardsAndPractice_KeepsInvariants` (kiểm `XpInvariant` trước và sau; đủ dòng `MatchRewards`, `CoinTransactions`, `PracticeSessions`, `PracticeAnswers`; các FK thành NULL; nhật ký còn mã phòng); `DeleteRoom_BecomesInProgressWhileWaiting_Returns409`; `DeleteRoom_FailsBeforeCommit_KeepsRoomAndNoAction`; `DeleteRoom_AdminRevokedWhileWaiting_Returns403AdminRevoked` (ba trường hợp như T026, thử cả khi đang chờ khóa `Room` và khi đang chờ dòng admin; phòng còn nguyên, không có nhật ký, không gửi sự kiện). (QĐ1, QĐ3c, QĐ4, Đ1)
+- [ ] T047 Chạy mutation **M7** và **M16** (phần xóa phòng), **M15** và **M4** (phần xóa phòng). (QĐ3c, QĐ4, C9)
 - [ ] T048 **Checkpoint**: commit `feat: quản trị viên tra cứu và xóa phòng`, push, CI xanh.
 
 ## Đợt 8: Thống kê và SQL production
@@ -130,7 +131,7 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 
 - Đợt 6 dùng khung transaction ở T023. Đợt 7 dùng helper WebSocket ở T029.
 - Thứ tự trên là cố định để mỗi lần push đều dễ kiểm. `[P]` hiện không dùng cho task nào vì các task trong cùng đợt phụ thuộc nhau.
-- Đ1–Đ4 cần chốt trước các đợt liên quan: Đ1 trước đợt 4, Đ2 trước đợt 5, Đ3 trước đợt 7, Đ4 trước đợt 8.
+- Đ1–Đ4 đã chốt, không còn điểm nào chờ duyệt.
 
 ## Đối chiếu quyết định → task và test
 
@@ -139,6 +140,7 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 | **1** | Cột `Role`, mặc định và CHECK | T001–T003 | T004 `NewUser_DefaultsTo…`, `Users_InvalidRole…` |
 | **1** | Chỉ cấp quyền bằng SQL, không có API | T015, T054 | T051 (danh sách endpoint cố định) |
 | **1** | Role đọc từ DB, không từ claim; thu quyền có hiệu lực ngay | T009, T010, T015 | T008 (JWT không có role), T019 `SameToken_RoleGrantedThenRevoked…`, M2 |
+| **1** | Kiểm lại quyền sau khi có khóa, chống chạy đua (Đ1) | T023, T043 | T026 `MutualLock…`, `UserAction_AdminRevoked…`; T046 `DeleteRoom_AdminRevoked…`; M16 |
 | **2** | `LockedAt`, `TokenVersion` và claim `tv` | T001–T003, T008 | T004, T008 |
 | **2** | Một truy vấn mỗi request; khóa hoặc lệch version → 401 | T009, T010 | T012, M1, M10, M11 |
 | **2** | Khóa tăng version; mở khóa không giảm | T024 | T025 `Lock_OldToken…`, `Unlock_KeepsVersion…` |
@@ -185,6 +187,10 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 | C10 | T016 | T019 |
 | C11 | T018, T055 | T019, T058 |
 | C12 | T003 | T004, T052, T053 |
+| Đ1 | T023, T043 | T026, T046, M16 |
+| Đ2 | T030, T056 | T033, T058, M13 |
+| Đ3 | T043 | T045 |
+| Đ4 | T049 | T050 `Stats_Last7Days…` |
 
 ### Mutation
 
@@ -205,5 +211,6 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 | M13 | Bỏ policy `HubAccess` | T035 | T033 `Connect_LockedOrStaleVersion_IsRejected` |
 | M14 | Bỏ kiểm ở `SubmitAnswer` | T035 | T033 `Player_LockedAfterJoin_SubmitRejected…` |
 | M15 | Kiểm trạng thái phòng trước khi khóa | T047 | T046 `DeleteRoom_BecomesInProgressWhileWaiting…` |
+| M16 | Bỏ bước kiểm lại dòng admin sau khi khóa | T027, T047 | T026 `MutualLock_BothPastAuth…`, `UserAction_AdminRevokedWhileWaiting…`; T046 `DeleteRoom_AdminRevokedWhileWaiting…` |
 
 Lớp có thể che từng mutation và cách test tránh bị che: xem bảng Mutation trong [plan.md](./plan.md). M3 và M6 dùng cờ `internal`: test độ nhạy **xanh** khi quan sát được lỗi do mutation gây ra. Các mutation khác sửa code tạm: test phải **đỏ**.

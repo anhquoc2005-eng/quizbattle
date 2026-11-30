@@ -4,7 +4,7 @@
 
 ## Summary
 
-Thêm 3 cột vào `Users`, 1 cột vào `CoinTransactions`, 2 bảng (`AdminActions`, `XpAdjustments`) và 9 endpoint dưới `/api/admin`. `OnTokenValidated` đọc trạng thái tài khoản từ DB mỗi request rồi đặt role vào `HttpContext.Items` cho policy admin. Mỗi thao tác ghi là một transaction: khóa dòng → kiểm RequestId → kiểm nghiệp vụ → ghi dữ liệu và nhật ký → commit. Không thêm sự kiện SignalR.
+Thêm 3 cột vào `Users`, 1 cột vào `CoinTransactions`, 2 bảng (`AdminActions`, `XpAdjustments`) và 9 endpoint dưới `/api/admin`. `OnTokenValidated` đọc trạng thái tài khoản từ DB mỗi request rồi đặt role vào `HttpContext.Items` cho policy admin. Mỗi thao tác ghi là một transaction: khóa dòng → kiểm lại quyền admin → kiểm RequestId → kiểm nghiệp vụ → ghi dữ liệu và nhật ký → commit. Không thêm sự kiện SignalR.
 
 ## Technical Context
 
@@ -21,7 +21,7 @@ Thêm 3 cột vào `Users`, 1 cột vào `CoinTransactions`, 2 bảng (`AdminAct
 | Controller/Hub → Service → Repository | `AdminController` → `IAdminService` → `IAdminRepository`. `OnTokenValidated` và hub gọi `IAccountAccessService`, không đụng `DbContext` |
 | Không trả Entity | DTO riêng cho từng request/response |
 | Khóa `Users` theo `Id` | Một câu `ORDER BY "Id" FOR UPDATE` cho admin và user đích |
-| `Room` trước `Users` | Xóa phòng khóa `Rooms`, sau đó FK của nhật ký mới lấy `KEY SHARE` trên dòng admin |
+| `Room` trước `Users` | Xóa phòng khóa `Rooms` trước, rồi mới lấy `FOR SHARE` trên dòng admin |
 | Sự kiện SignalR cố định | Dùng lại `Error` |
 | Thư viện mới phải được đồng ý | `SignalR.Client` chỉ ở test, đã được duyệt (C5); ghi vào dòng Test trong `CLAUDE.md` |
 | Thiết kế true-black-flat | Dùng token, class và `ConfirmDialog` sẵn có |
@@ -93,7 +93,7 @@ OnTokenValidated
   4. Hợp lệ → Items[Role] = role từ DB
 ```
 
-- **Policy `Admin`**: yêu cầu đã đăng nhập **và** `(ctx.Resource as HttpContext)?.Items[Role]` là `Admin`. Đặt `[Authorize(Policy = "Admin")]` một lần ở `AdminController`. Ẩn danh → 401, user thường → 403. Policy chạy trong `UseAuthorization`, **trước** `UseRateLimiter` (`Program.cs:181-182`), nên 403 không bao giờ bị tính lượt.
+- **Policy `Admin`**: yêu cầu đã đăng nhập **và** `(ctx.Resource as HttpContext)?.Items[Role]` là `Admin`. Đặt `[Authorize(Policy = "Admin")]` một lần ở `AdminController`. Ẩn danh → 401, user thường → 403 không có `code` (khác với `admin_revoked` của bước kiểm lại). Policy chạy trong `UseAuthorization`, **trước** `UseRateLimiter` (`Program.cs:181-182`), nên 403 không bao giờ bị tính lượt.
 - **Policy `HubAccess`** gắn vào `MapHub<GameHub>`: đạt khi **không có** `Items[Rejected]`. Khách và JWT hết hạn không có cờ này nên giữ hành vi cũ. Policy này không yêu cầu đăng nhập.
 - **Lỗi 401**: `UseStatusCodePages` trả ProblemDetails, không có `code`, như hiện tại. Ở `POST /api/rooms/{code}/players` (ẩn danh), `GetOptionalUserId()` ném 401 `token_invalid`, không biến người dùng thành khách.
 - **DB lỗi**: không bắt exception trong `OnTokenValidated`; kết quả phải là 500. Frontend chỉ xóa phiên khi gặp 401.
@@ -145,7 +145,7 @@ Tất cả dùng `[Authorize(Policy = "Admin")]` và `[EnableRateLimiting("admin
 | `DELETE /api/admin/rooms/{code}` | query `requestId` | 204 | 404 `room_not_found`; 409 `room_live` |
 | `GET /api/admin/actions` | `page=1`, `pageSize=20` (≤ 50) | 200 `PagedResult<AdminActionDto>` | 400 `invalid_page` |
 
-Mọi thao tác ghi còn có 400 `invalid_request_id` và 409 `duplicate_request`.
+Mọi thao tác ghi còn có 400 `invalid_request_id`, 403 `admin_revoked` và 409 `duplicate_request`.
 
 **DTO**
 - `AdminStatsDto`: `totalUsers`, `roomsByStatus { draft, lobby, inProgress, finished }`, `finishedMatchesToday`, `finishedMatchesLast7Days`, `aiCallsToday`, `practiceXpToday`.
@@ -168,11 +168,13 @@ Mọi thao tác ghi còn có 400 `invalid_request_id` và 409 `duplicate_request
 Service: kiểm đầu vào (400); kiểm tự nhắm mình trừ khi mở khóa (409)       -- chưa mở transaction
 BEGIN (READ COMMITTED)
  1. SELECT * FROM "Users" WHERE "Id" = ANY(@admin, @target) ORDER BY "Id" FOR UPDATE
- 2. RequestId đã có trong AdminActions → 409 duplicate_request
- 3. Không có user đích → 404
- 4. Kiểm nghiệp vụ: already_locked / not_locked / insufficient_*
- 5. Sửa Users; thêm AdminAction và CoinTransaction hoặc XpAdjustment (nếu có)
- 6. SaveChanges; COMMIT
+ 2. Kiểm lại dòng admin vừa khóa: Role = admin, LockedAt IS NULL, TokenVersion = tv
+       không đạt → 403 admin_revoked, rollback, không ghi nhật ký
+ 3. RequestId đã có trong AdminActions → 409 duplicate_request
+ 4. Không có user đích → 404
+ 5. Kiểm nghiệp vụ: already_locked / not_locked / insufficient_*
+ 6. Sửa Users; thêm AdminAction và CoinTransaction hoặc XpAdjustment (nếu có)
+ 7. SaveChanges; COMMIT
     Vi phạm IX_AdminActions_RequestId → rollback, 409 duplicate_request
 ```
 
@@ -184,6 +186,13 @@ Mở khóa không cần kiểm tự nhắm mình: người đang gọi được 
 
 Một câu khóa cả hai theo `Id` giữ đúng thứ tự mà `CLAUDE.md:60` yêu cầu.
 
+### Kiểm lại quyền admin sau khi có khóa (Đ1, FR-024)
+- **Vì sao cần**: policy đọc quyền **trước** khi request chờ khóa. A và B khóa lẫn nhau thì cả hai đều qua policy. Khi đã xếp hàng ở khóa, bên chạy sau thấy mình vừa bị khóa và nhận 403 `admin_revoked`.
+- **Ở đâu**: trong `AdminRepository`, cùng transaction. Controller chỉ truyền `userId` và `tv` của token xuống; controller và service không kiểm role. Dùng lại hàm so `LockedAt`/version của REST và hub, rồi kiểm thêm `Role`.
+- **Không thay policy**: user thường vẫn bị policy chặn trước rate limit, không tới được bước này.
+- **Dữ liệu phải mới**: dùng chính dòng mà câu khóa trả về. Ở READ COMMITTED, sau khi hết chờ, Postgres trả về phiên bản mới nhất của dòng. Trước câu khóa, `DbContext` không được theo dõi (track) entity `User` đó, vì EF sẽ giữ giá trị cũ của entity đã theo dõi. Bước xác thực dùng projection nên không theo dõi entity nào.
+- **Đứng trước RequestId**: admin đã mất quyền không được biết thêm thông tin, kể cả RequestId đã tồn tại hay chưa.
+
 **Vì sao kiểm RequestId sau khi có khóa**: hai request trùng của cùng một admin phải xếp hàng ở khóa. Request sau chạy câu lệnh mới (READ COMMITTED) nên thấy dòng vừa commit và trả `duplicate_request`, không trả nhầm `already_locked`. Unique index vẫn cần cho trường hợp **hai admin khác nhau**, nhắm hai user khác nhau, dùng cùng RequestId: họ không chung khóa nào, nên phải bắt lỗi `23505` để trả 409 thay vì 500.
 
 **Cộng số**: cộng bằng `long` rồi mới kiểm. Kết quả âm → `insufficient_*`; vượt `int.MaxValue` → 409 `amount_overflow`, không để số bị tràn.
@@ -192,17 +201,19 @@ Một câu khóa cả hai theo `Id` giữ đúng thứ tự mà `CLAUDE.md:60` y
 ```
 BEGIN (READ COMMITTED)
  1. SELECT * FROM "Rooms" WHERE "Code" = @code FOR UPDATE
- 2. RequestId đã có → 409 duplicate_request          -- kể cả khi bước 1 không thấy phòng
- 3. Không có phòng → 404
- 4. Status = InProgress → 409 room_live
- 5. DELETE phòng; thêm AdminAction (TargetRoomId, TargetRoomCode)
- 6. SaveChanges; COMMIT                              -- bắt 23505 như trên
+ 2. SELECT * FROM "Users" WHERE "Id" = @admin FOR SHARE, rồi kiểm lại như trên → 403 admin_revoked
+ 3. RequestId đã có → 409 duplicate_request          -- kể cả khi bước 1 không thấy phòng
+ 4. Không có phòng → 404
+ 5. Status = InProgress → 409 room_live
+ 6. DELETE phòng; thêm AdminAction (TargetRoomId, TargetRoomCode)
+ 7. SaveChanges; COMMIT                              -- bắt 23505 như trên
 Sau commit, nếu trạng thái trước khi xóa là Lobby → RoomDeletedAsync(code)
 ```
 
-- Bước 2 đứng trước bước 3 vì lần gửi lại luôn thấy phòng đã mất.
+- Bước 3 đứng trước bước 4 vì lần gửi lại luôn thấy phòng đã mất.
 - `JoinPlayer`, `StartGame` và timer cũng khóa dòng phòng bằng `FOR UPDATE`, nên trạng thái đọc sau khi có khóa là trạng thái mới nhất. Bên chờ sau khi phòng bị xóa sẽ nhận 404.
-- `ExecuteDeleteAsync` chạy ngay trong transaction đang mở. Không khóa tường minh dòng `Users`: thao tác này chỉ lấy `KEY SHARE` trên dòng admin sau khi đã khóa `Room`, đúng thứ tự `Room` → `Users`.
+- `ExecuteDeleteAsync` chạy ngay trong transaction đang mở. 
+- `FOR SHARE` đủ để chặn mọi thay đổi trên dòng admin (khóa, thu quyền, đổi version) cho tới khi commit. Xóa phòng không ghi vào dòng này nên không cần `FOR UPDATE`, và cũng không nâng cấp khóa. Thứ tự vẫn là `Room` → `Users`, chỉ chạm một dòng `Users`, và lấy khóa này **trước** khi xóa.
 
 **FK khi xóa phòng (đã đối chiếu với các file Configuration)**
 
@@ -281,8 +292,16 @@ Mỗi mutation: test xanh → áp mutation → test nêu tên phải **đỏ đ�
 | M13 | Bỏ policy `HubAccess` | `JoinRoom` vẫn từ chối sau khi đã kết nối | `Connect_LockedOrStaleVersion_IsRejected`: chính `StartAsync` phải lỗi 401 |
 | M14 | Bỏ kiểm khóa ở `SubmitAnswer` | `JoinRoom` chặn nếu vào **sau** khi khóa | `Player_LockedAfterJoin_SubmitRejected_GuestStillAccepted`: vào phòng **trước** khi khóa |
 | M15 | Kiểm trạng thái phòng trước khi lấy khóa | Chạy tuần tự thì vẫn đúng | `DeleteRoom_BecomesInProgressWhileWaiting_Returns409`: transaction khác giữ khóa phòng và đổi sang `InProgress`; chờ đến khi lệnh xóa thực sự bị chặn (kiểm bằng `pg_blocking_pids`) rồi mới commit |
+| M16 | Bỏ bước kiểm lại dòng admin sau khi khóa | Gửi lần lượt, hoặc gửi đồng thời mà không điều khiển thứ tự: request sau đã bị 401/403 ngay ở xác thực hoặc policy. 403 của policy không có `code` nên test phải kiểm đúng `admin_revoked` | `MutualLock_BothPastAuth_One204One403AdminRevoked`; `UserAction_AdminRevokedWhileWaiting_Returns403AdminRevoked`; `DeleteRoom_AdminRevokedWhileWaiting_Returns403AdminRevoked` (khi có mutation, request thành công) |
 
-Test bản **không** mutation của M3/M6 không dùng barrier: khi có khóa, hai transaction không thể cùng tới barrier. Các test này chạy nhiều vòng đồng thời rồi kiểm bất biến và không có lỗi `40P01`.
+**Cách dựng test M16 qua HTTP, không phụ thuộc may rủi về thời gian**
+1. Test mở transaction riêng và khóa các dòng cần thiết: cả hai admin (khóa lẫn nhau) hoặc dòng admin (bị thu quyền).
+2. Gửi request. Bước xác thực chỉ `SELECT` thường nên không bị chặn và vẫn thấy quyền cũ; request chỉ dừng ở câu khóa.
+3. Chờ tới khi đủ số kết nối đang bị chặn. Kiểm bằng `pg_blocking_pids`, tính cả trường hợp chặn **gián tiếp**: request thứ hai có thể đang chờ request thứ nhất chứ không chờ transaction của test. Chỉ xét đúng DB tạm, có timeout, không dùng `Task.Delay` cố định.
+4. Với trường hợp thu quyền, transaction của test đổi `Role` bằng SQL. Sau đó commit và kiểm kết quả.
+5. Kiểm mã HTTP, `code`, dữ liệu, số dòng nhật ký và không có `40P01`. Chạy thêm các trường hợp bị đặt `LockedAt` và chỉ đổi `TokenVersion`, vì nếu chỉ thử thu quyền thì bỏ hai điều kiện kia test vẫn xanh.
+
+Test bản **không** mutation của M3/M6 không dùng barrier: khi có khóa, hai transaction không thể cùng tới barrier. Các test này chạy nhiều vòng đồng thời rồi kiểm bất biến và không có lỗi `40P01`. Ở bản mutation (`UseRowLocks = false` hoặc `LockAdminRow = false`), dòng admin vẫn được đọc, chỉ là không khóa. Vì vậy bước kiểm lại vẫn chạy và đạt, không che mất lỗi cần quan sát.
 
 M8 không có tình trạng này: hai admin và hai user đích tách biệt nên cả hai cùng tới được barrier.
 

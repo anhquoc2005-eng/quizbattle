@@ -1,6 +1,6 @@
 # Feature Specification: Trang quản trị
 
-**Branch**: `feat/admin` | **Created**: 2026-11-30 | **Status**: Đã chốt quyết định 1–7 và C1–C12; còn Đ1–Đ4 chờ duyệt (đợt 0, chưa có code)
+**Branch**: `feat/admin` | **Created**: 2026-11-30 | **Status**: Đã chốt quyết định 1–7 và C1–C12; Đ1–Đ4 đã duyệt
 
 ## Bối cảnh
 
@@ -34,7 +34,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 | C12 | Bật RLS ngay trong migration |
 
 **Chốt thêm ở vòng duyệt**
-- Quyền admin là **authorization policy** đọc role từ `HttpContext.Items`; không kiểm role trong controller hay service. User thường gọi 61 lần/phút phải nhận đủ 61 lần 403, không có 429.
+- Quyền admin là **authorization policy** đọc role từ `HttpContext.Items`; không kiểm role trong controller hay service. Policy là cổng chính; bước kiểm lại trong transaction (Đ1) chỉ chống chạy đua, không thay policy. User thường gọi 61 lần/phút phải nhận đủ 61 lần 403, không có 429.
 - "Live" trong yêu cầu là `RoomStatus.InProgress`; mã lỗi vẫn là `room_live`.
 - Thao tác lên user khóa **cả** dòng admin và dòng user đích bằng một câu `ORDER BY "Id" FOR UPDATE`.
 - `DROP` duy nhất được phép trong SQL production: `DROP CONSTRAINT "CK_CoinTransactions_ReasonShape"`, `ADD` lại ngay sau đó trong cùng transaction.
@@ -78,7 +78,9 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 **Kiểm thử**: số liệu đúng ở hai bên mốc nửa đêm VN; đủ 4 trạng thái phòng, kể cả trạng thái có 0 phòng.
 
 ### Edge Cases
-- Hai admin thao tác lên nhau cùng lúc, hoặc admin thao tác đúng lúc trận có cả hai người kết thúc: không deadlock.
+- Hai admin khóa lẫn nhau cùng lúc: đúng một bên 204, bên kia 403 `admin_revoked`, không deadlock.
+- Admin bị thu quyền, bị khóa hoặc đổi version trong lúc request đang chờ khóa dòng: 403 `admin_revoked`, không đổi dữ liệu, không có nhật ký.
+- Admin thao tác đúng lúc trận có cả admin và user đích kết thúc: không deadlock.
 - Phòng chuyển sang `InProgress` trong lúc lệnh xóa đang chờ khóa: lệnh xóa phải thấy trạng thái mới và trả 409.
 - Gửi lại lệnh khóa hoặc xóa phòng đã thành công với cùng RequestId: `duplicate_request`, không phải `already_locked` hay 404.
 - Hai admin gửi trùng RequestId cho hai user khác nhau: đúng một request thành công; request kia 409, không phải 500.
@@ -105,7 +107,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - **FR-010**: Xóa phòng `Lobby` xong thì gửi `Error { method: "JoinRoom", code: "not_found" }` tới group của phòng. Không thêm sự kiện mới.
 
 **Thao tác ghi**
-- **FR-011**: Mọi thao tác ghi bắt buộc có `requestId` khác rỗng. Trùng → 409 `duplicate_request`, được ưu tiên hơn lỗi 404 và lỗi trạng thái. Yêu cầu thất bại không chiếm RequestId.
+- **FR-011**: Mọi thao tác ghi bắt buộc có `requestId` khác rỗng. Trùng → 409 `duplicate_request`, được ưu tiên hơn lỗi 404 và lỗi trạng thái, nhưng đứng sau `admin_revoked`. Yêu cầu thất bại không chiếm RequestId.
 - **FR-012**: Khóa, chỉnh Xu hoặc chỉnh XP của chính mình → 409 `cannot_target_self`.
 - **FR-013**: Xóa phòng khóa dòng `Rooms` trước rồi mới kiểm trạng thái. `InProgress` → 409 `room_live`.
 - **FR-014**: Chỉnh Xu/XP: `delta` nguyên, khác 0, `|delta| ≤ 10000`; ghi chú 3–200 ký tự sau khi cắt khoảng trắng hai đầu.
@@ -113,6 +115,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - **FR-016**: Chỉnh XP tạo một `XpAdjustments`. Kết quả âm → 409 `insufficient_xp`.
 - **FR-017**: Bất biến: `TotalXp = SUM(MatchRewards.Xp) + SUM(PracticeAnswers.XpAwarded) + SUM(XpAdjustments.Delta)`; `CoinBalance = SUM(CoinTransactions.Amount)`.
 - **FR-018**: Mỗi thao tác ghi thành công tạo đúng một `AdminActions` trong cùng transaction. Không có API sửa hoặc xóa nhật ký.
+- **FR-024**: Trong mọi transaction ghi, sau khi lấy khóa phải kiểm lại dòng admin: `Role = admin`, `LockedAt IS NULL`, `TokenVersion` bằng version của token. Không đạt → 403 `admin_revoked`, rollback, không ghi nhật ký. Thao tác lên user đọc dòng admin từ câu `FOR UPDATE`; xóa phòng đọc bằng `FOR SHARE` sau khi khóa `Room`.
 
 **Đọc**
 - **FR-019**: Thống kê gồm: tổng số user; số phòng theo 4 trạng thái; số trận `Finished` hôm nay và 7 ngày; lượt AI `global` hôm nay; XP ôn tập hôm nay. Ngày theo `VietnamDay`.
@@ -135,7 +138,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - **SC-003**: Bất biến Xu và XP đúng sau mọi thao tác admin, kể cả khi chạy đồng thời.
 - **SC-004**: Không thao tác thất bại nào để lại nhật ký; không thao tác thành công nào thiếu nhật ký.
 - **SC-005**: Cùng một RequestId chỉ đổi dữ liệu tối đa một lần.
-- **SC-006**: Mỗi mutation M1–M15 làm đỏ đúng test nêu trong `plan.md`; khôi phục code thì test xanh lại.
+- **SC-006**: Mỗi mutation M1–M16 làm đỏ đúng test nêu trong `plan.md`; khôi phục code thì test xanh lại.
 
 ## Ảnh hưởng khi XP giảm
 - `LevelCalculator` là hàm thuần theo tổng XP nên tự trả cấp thấp hơn; không cần sửa công thức.
@@ -150,7 +153,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - Token phiên người chơi không có version: mở khóa xong thì dùng lại được nếu phòng còn chạy.
 - Người bị khóa có thể bỏ JWT để vào phòng làm khách, nhưng khách không nhận thưởng.
 - Kết nối mở sẵn của chủ phòng hoặc người chơi bị khóa vẫn **nhận** sự kiện cho đến khi ngắt (C1). Trận đang chạy vẫn tự kết thúc; phòng `Lobby` của chủ phòng bị khóa không bắt đầu được, admin có thể xóa.
-- Request đã qua bước xác thực trước khi khóa hoặc thu quyền vẫn chạy xong. Hai admin có thể khóa lẫn nhau cùng lúc; khôi phục bằng SQL (Đ1).
+- Request **không phải thao tác ghi của admin** đã qua xác thực trước khi bị khóa hoặc thu quyền vẫn chạy xong. Thao tác ghi của admin được kiểm lại sau khi lấy khóa, nên hai admin **không thể** khóa lẫn nhau cùng lúc (Đ1). Nếu việc khóa hoặc thu quyền chỉ bắt đầu sau khi thao tác ghi đã giữ khóa dòng admin thì nó phải chờ, và thao tác đó vẫn hoàn tất.
 - Số trận đã kết thúc chỉ đếm phòng **còn lưu**: admin hoặc chủ phòng xóa phòng thì số này giảm.
 - Lượt AI `global` gồm cả lượt gọi lỗi, vì hệ thống chỉ hoàn lượt của user.
 - RequestId chỉ chặn gửi lại trong cùng một lần mở hộp thoại. Đóng rồi mở lại sẽ sinh RequestId mới, nên admin cần xem nhật ký trước khi thử lại.
@@ -161,11 +164,11 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 ## Ngoài phạm vi
 API cấp quyền, xóa tài khoản, danh sách phòng, biểu đồ, xuất file, lọc nhật ký, khóa có thời hạn, lý do khóa, hoàn tác tự động.
 
-## Điểm cần chốt
+## Các điểm đã chốt sau đợt 0
 
-| # | Vấn đề | Spec đang chọn | Phương án khác |
+| # | Vấn đề | Đã chốt | Phương án đã loại |
 |---|---|---|---|
-| **Đ1** | Chỉ kiểm quyền bằng policy thì không thể kiểm lại quyền admin sau khi lấy khóa, dù kế hoạch trước có bước này | Theo chỉ đạo mới nhất: **bỏ** bước kiểm lại. Hai admin có thể khóa lẫn nhau cùng lúc. Vẫn khóa cả hai dòng để tránh deadlock | Cho phép kiểm lại trong repository, sau khi lấy khóa: chặn được khóa chéo, nhưng quyền được kiểm ở hai nơi |
+| **Đ1** | Quyền admin có thể bị thu giữa lúc qua policy và lúc lấy được khóa | Kiểm lại dòng admin trong transaction, sau khi có khóa (FR-024). Đây là kiểm tra chống chạy đua, không thay policy; 403 của policy vẫn đứng trước rate limit | Không kiểm lại: hai admin có thể khóa lẫn nhau cùng lúc |
 | **Đ2** | Hub cho kết nối ẩn danh nên `context.Fail()` không đủ để từ chối kết nối (C5) | Gắn policy vào `MapHub`, chỉ chặn khi có cờ "tài khoản bị từ chối". Frontend gọi `getMe()` khi host kết nối thất bại, để 401 đưa về đăng nhập thay vì thử lại 10 phút | Không từ chối kết nối, chỉ chặn ở `JoinRoom`: ít sửa hơn nhưng trái C5 |
 | **Đ3** | `DELETE` có body không được hỗ trợ ổn định | Truyền `requestId` qua query: `DELETE /api/admin/rooms/{code}?requestId=` | `POST /api/admin/rooms/{code}/deletions` kèm body |
 | **Đ4** | "7 ngày" gồm những ngày nào | Hôm nay và 6 ngày VN trước đó | 7 ngày trọn vẹn trước hôm nay |

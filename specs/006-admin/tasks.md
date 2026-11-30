@@ -1,0 +1,209 @@
+# Tasks: Trang quản trị
+
+**Input**: [spec.md](./spec.md), [plan.md](./plan.md)
+
+**Tổng: 63 task (T001–T063), 10 đợt**, mỗi đợt khoảng 20 phút. Đợt 1–8 là backend, đợt 9–10 là frontend. Mỗi đợt chỉ xong khi build và test xanh, đã push và CI xanh.
+
+**Quy ước**
+- `[P]`: làm song song được (khác file, không phụ thuộc task chưa xong).
+- Test DB cần `QUIZBATTLE_TEST_DB`, ghép từ `POSTGRES_*` trong `.env` (cổng 5433, DB `postgres`); không in giá trị ra log.
+- **Checkpoint chung**: build Release và toàn bộ test backend xanh, **0 test bị bỏ qua**; đợt có sửa frontend thì chạy thêm `npm run build` và `npm test`. Kiểm exit code **trước** khi push, không pipe lệnh build/test qua `tail`/`head`/`Select-Object`. Push xong chờ CI xanh rồi mới sang đợt sau.
+- **Mutation**: xanh → áp mutation → đúng test đỏ, đúng lý do → khôi phục → xanh. Không commit mutation, trừ cờ/hook `internal` của M3, M6 và `BeforeCommit`. Ghi kết quả ngay dưới task.
+- Endpoint mới phải có test 401, 403 và thành công **trong cùng đợt**.
+
+---
+
+## Đợt 1: Schema và bất biến XP ba nguồn
+
+- [ ] T001 Domain: thêm `UserRole`, `AdminActionType`, `AdminAction`, `XpAdjustment`; thêm `User.Role/LockedAt/TokenVersion`, `CoinTransaction.AdminActionId`, `CoinTransactionReason.AdminAdjustment`. Sửa chú thích `User.TotalXp` (bỏ "chỉ tăng", nêu ba nguồn), `PracticeAnswer.cs` và `CoinTransaction.cs`. (QĐ1, QĐ2, QĐ3d, QĐ4)
+- [ ] T002 Cấu hình EF, `DbSet`, converter chữ thường cho `UserRole` và converter cho `AdminActionType` (`lock_user`, …); index, FK, CHECK đúng theo `plan.md`. (QĐ1, QĐ3d, QĐ4, C6, C7, C9)
+- [ ] T003 Tạo migration `AddAdmin` bằng `dotnet ef`, đọc lại toàn bộ. Sửa thứ tự để `DROP CONSTRAINT "CK_CoinTransactions_ReasonShape"` đứng **ngay trước** lệnh `ADD` cùng tên; thêm hai lệnh bật RLS; không dùng `suppressTransaction`. (QĐ7, C12)
+- [ ] T004 Test `Integration/AdminSchemaTests.cs`: `NewUser_DefaultsToUserRoleVersionZeroUnlocked`; `Users_InvalidRole_ViolatesCheck`; `CoinTransaction_AdminAdjustment_PositiveAndNegativeAllowed`; `CoinTransaction_AdminAdjustmentWithoutAction_ViolatesCheck`; `CoinTransaction_MatchRewardWithAction_ViolatesCheck`; `AdminAction_WrongShape_ViolatesCheck` (từng loại, gồm thiếu `Note`/`Amount`); `AdminAction_DuplicateRequestId_ViolatesUnique`; `XpAdjustment_ZeroDelta_ViolatesCheck`; `DeleteAdminWithActions_IsRestricted`; `DeleteTargetUser_KeepsAdminAction_CascadesXpAdjustment`; `NewTables_HaveRlsEnabled`. (QĐ1, QĐ3d, QĐ4, QĐ7)
+- [ ] T005 Cập nhật bất biến ở `TestHelpers/XpInvariant.cs` (cộng `XpAdjustments.Delta`), `CLAUDE.md:60` (ba nguồn; thao tác admin khóa cả admin và user đích theo `Id`) và chú thích trong `ProfileRewardsTests.cs`. Tìm toàn repo (trừ `specs/001`–`005`) để không sót mô tả cũ. (QĐ3d)
+- [ ] T006 Test `XpInvariantTests`: `XpInvariant_ThreeSources_Holds` (delta dương và âm) và `XpInvariant_TotalXpMissingAdjustment_Fails` (chứng minh helper có kiểm nguồn thứ ba). (QĐ3d)
+- [ ] T007 **Checkpoint**: commit `feat: schema quản trị và bất biến XP ba nguồn`, push, CI xanh.
+
+## Đợt 2: TokenVersion và khóa đăng nhập
+
+- [ ] T008 `TokenService` thêm claim `tv`; cập nhật `TokenServiceTests` để kiểm `tv` và xác nhận JWT **không có** claim role. (QĐ1, QĐ2)
+- [ ] T009 Thêm `IAccountAccessService` (`GetAccessAsync`, `EnsureActiveAsync`) dùng **một** hàm so `LockedAt` và version; thêm truy vấn projection theo khóa chính vào `IUserRepository`/`UserRepository`; cập nhật `FakeUserRepository`. (QĐ2, C1)
+- [ ] T010 `OnTokenValidated` gọi service, đặt role hoặc cờ từ chối vào `HttpContext.Items` qua `AccountAccessItems`; thiếu `tv` = 0, `tv` không phải số nguyên = từ chối; không bắt lỗi DB. (QĐ1, QĐ2, C4)
+- [ ] T011 Thêm `ForbiddenException` (có `Code`), map sang 403 trong `GlobalExceptionHandler`. `AuthService` kiểm mật khẩu trước, rồi mới trả `ACCOUNT_LOCKED`. Unit test trong `AuthServiceTests`: `Login_LockedCorrectPassword_ThrowsAccountLocked`; `Login_LockedWrongPassword_ThrowsSameUnauthorizedAsBefore`. (QĐ2)
+- [ ] T012 Test `Http/AccountAccessHttpTests.cs`. Phần khóa dùng SQL vì chưa có API; token không có `tv` do helper trong test tự ký:
+  - Version: `OldToken_AfterLockThenUnlock_Returns401`, `NewToken_AfterUnlock_Returns200`, `LockedAtSetBySqlOnly_Returns401`, `TokenVersionChangedOnly_Returns401`.
+  - Thiếu hoặc sai claim: `TokenWithoutVersion_ActiveUserVersionZero_Returns200`, `TokenWithoutVersion_LockedUser_Returns401`, `TokenWithoutVersion_AfterLockThenUnlock_Returns401`, `TokenWithInvalidVersion_Returns401`.
+  - Khác: `DeletedUserToken_Returns401`; `LoginLocked_CorrectPassword_Returns403AccountLocked`; `LoginLocked_WrongPassword_Returns401WithoutLockInfo`; `CreatePlayer_LockedToken_Returns401TokenInvalidAndCreatesNoPlayer`; `AccessCheckDatabaseError_Returns500Not401` (thay service bằng lớp giả ném lỗi); `AuthenticatedRequest_RunsExactlyOneAccessQuery` và `AnonymousRequest_RunsNoAccessQuery` (đếm số lần gọi service). (QĐ2, C4)
+- [ ] T013 Chạy mutation **M1, M10, M11**. (QĐ2, C4)
+- [ ] T014 **Checkpoint**: commit `feat: khóa tài khoản có hiệu lực ngay bằng TokenVersion`, push, CI xanh.
+
+## Đợt 3: Policy admin, rate limit và nhật ký chỉ đọc
+
+- [ ] T015 Thêm policy `Admin` đọc role từ `HttpContext.Items`. `AdminController` gắn policy và rate limit ở cấp lớp, không kiểm role trong controller/service. Giữ `UseAuthorization` trước `UseRateLimiter`. (QĐ1, QĐ5)
+- [ ] T016 Thêm rate limit `admin` (60/phút theo `sub`) và mã `ADMIN_RATE_LIMIT` trong `RateLimitRejection`; cập nhật test của `RateLimitRejection` nếu đã có. (QĐ5, C10)
+- [ ] T017 Thêm `IAdminService`, `IAdminRepository`, `PagedResult<T>` và `GET /api/admin/actions` (projection kèm tên admin, `AsNoTracking`, mới nhất trước). (QĐ4, QĐ5)
+- [ ] T018 Thêm `role` vào `UserDto` cho đăng nhập, đăng ký và `/me`. (QĐ6, C11)
+- [ ] T019 Thêm `ApiFactory.CreateAdminClientAsync` và test `Http/AdminAccessHttpTests.cs`: `Actions_Anonymous401_User403_Admin200`; `SameToken_RoleGrantedThenRevokedBySql_Returns200Then403`; `NonAdmin_61RequestsInOneMinute_All403No429`; `Admin_61stRequest_Returns429AdminRateLimit`; `Actions_InvalidPage_Returns400InvalidPage` (gồm giá trị làm tràn `int`); `Actions_AreNewestFirstAndPaged`; `LoginRegisterMe_ReturnRoleFromDatabase`. (QĐ1, QĐ4, QĐ5, QĐ6)
+- [ ] T020 Chạy mutation **M2** (thêm claim role **và** đọc từ claim) và **M9**. (QĐ1, QĐ5)
+- [ ] T021 **Checkpoint**: commit `feat: policy quản trị đọc quyền từ database và API nhật ký`, push, CI xanh.
+
+## Đợt 4: Danh sách user, khóa và mở khóa
+
+- [ ] T022 `GET /api/admin/users`: `ILIKE` có escape, phân trang, thứ tự ổn định; DTO không có `PasswordHash`/`TokenVersion`. (QĐ3b, QĐ5)
+- [ ] T023 Khung transaction cho thao tác lên user trong `AdminRepository`: khóa cả hai dòng theo `Id` → kiểm RequestId → 404 → nghiệp vụ → ghi dữ liệu và nhật ký → commit; bắt lỗi `IX_AdminActions_RequestId`. Thêm cờ/hook `internal`: `UseRowLocks`, `LockAdminRow`, `BeforeWrite`, `BeforeCommit`. (QĐ3d, QĐ4, C9)
+- [ ] T024 Endpoint khóa/mở khóa và kiểm đầu vào: `invalid_request_id`, `cannot_target_self`, `already_locked`, `not_locked`. (QĐ2, QĐ3b, C8)
+- [ ] T025 Test `Http/AdminUsersHttpTests.cs`:
+  - Danh sách: `Users_Anonymous401_User403_Admin200`; `Users_SearchEmailOrName_IsCaseInsensitive`; `Users_SearchWildcards_AreLiteral`; `Users_Pagination_IsStable`; `Users_InvalidSearchOrPage_Returns400WithCode`; `Users_Response_HasNoSecrets`.
+  - Khóa/mở khóa: `LockUnlock_Anonymous401_User403_Admin204`; `Lock_OldTokenRejectedOnNextRequest`; `Unlock_KeepsVersion_OldTokenStillRejected`; `Lock_AnotherAdmin_Succeeds`; `Lock_Self_Returns409CannotTargetSelf`; `Lock_AlreadyLockedOrUnlock_NotLocked_Returns409WithoutActionOrVersionChange`; `LockUnlock_UnknownUser_Returns404`; `LockUnlock_MissingOrEmptyRequestId_Returns400`; `LockUnlock_Success_WritesOneAction`. (QĐ2, QĐ3b, QĐ4, QĐ5, C8)
+- [ ] T026 Test `Integration/AdminUserTransactionTests.cs`: `Write_FailsBeforeCommit_LeavesNoActionAndNoChange`; `Lock_SameRequestId_ReturnsDuplicateRequest` (tuần tự và đồng thời: một dòng nhật ký, version tăng đúng một lần); `DuplicateRequestId_TwoAdminsDifferentTargets_OneSucceedsOne409` (bên thua không đổi dữ liệu); `FailedRequest_DoesNotConsumeRequestId`; `CrossAdmins_ManyRounds_NoDeadlock` (gọi repository trực tiếp, không qua xác thực); `CrossAdmins_TargetOnlyLock_Deadlocks`. (QĐ4, C9)
+- [ ] T027 Chạy mutation **M4**, **M6**, **M7** (phần khóa user), **M8** và **M5** (phần khóa user). (QĐ2, QĐ4, C9)
+- [ ] T028 **Checkpoint**: commit `feat: quản trị tài khoản và khóa, mở khóa có nhật ký`, push, CI xanh.
+
+## Đợt 5: Chặn tài khoản bị khóa trong SignalR
+
+- [ ] T029 Thêm `Microsoft.AspNetCore.SignalR.Client` **8.0.34** chỉ vào `QuizBattle.Tests.csproj`; ghi vào dòng Test trong `CLAUDE.md`. Thêm helper kết nối **WebSocket** qua TestServer, có `access_token` trong query. (C5)
+- [ ] T030 Gắn policy `HubAccess` vào `MapHub`, chỉ chặn khi có cờ từ chối trong `Items`; không yêu cầu đăng nhập. (QĐ2, C5, Đ2)
+- [ ] T031 Hub gọi `EnsureActiveAsync` ở `JoinRoom` (host), `StartGame`, `EndQuestion`, `NextQuestion`; đọc `tv` bằng cùng hàm với REST. (QĐ2, C1)
+- [ ] T032 `JoinAsPlayerAsync` kiểm `snapshot.Users`. `SubmitAnswerSnapshot` thêm `IsAccountLocked`, chỉ truy vấn khi có `UserId`; cập nhật `FakeGameRepository`. Unit test trong `GameServiceTests`: `SubmitAnswer_LockedAccount_ThrowsUnauthorized`; `JoinAsPlayer_LockedAccount_ThrowsUnauthorized`. (QĐ2, C2)
+- [ ] T033 Test `Http/GameHubAccountTests.cs`:
+  - Kết nối: `Connect_ActiveHost_CanJoinAndStart` (đối chứng); `Connect_LockedOrStaleVersion_IsRejected` (`StartAsync` lỗi 401, kiểm riêng từng trường hợp); `Connect_Anonymous_Accepted`; `Connect_ExpiredToken_KeepsCurrentBehavior` (kết nối được, `JoinRoom` báo `unauthorized`).
+  - Chủ phòng: `Host_LockedAfterConnect_JoinRoomRejected`; `Host_LockedAfterJoin_StartEndNextRejected` (mỗi method một trường hợp, phòng ở đúng trạng thái để method đó đáng lẽ thành công; trạng thái phòng không đổi); `Host_LockedThenUnlocked_OldConnectionStillRejected`.
+  - Người chơi: `Player_LockedAfterJoin_SubmitRejected_GuestStillAccepted` (không tạo dòng `Answers` cho người bị khóa); `Player_Locked_RejoinRejected`; `Player_Unlocked_SessionWorksAgain`. (QĐ2, C1, C2, C5)
+- [ ] T034 Test `LockedPlayer_MatchFinishes_StillReceivesRewardAndInvariantHolds` trong `RewardSettlementTests.cs`, khóa hành vi đã ghi ở Hạn chế. (C2)
+- [ ] T035 Chạy mutation **M12** (lần lượt từng method), **M13**, **M14**. (QĐ2, C1, C2, C5)
+- [ ] T036 **Checkpoint**: commit `feat: chặn tài khoản bị khóa trong SignalR`, push, CI xanh.
+
+## Đợt 6: Chỉnh Xu và XP
+
+- [ ] T037 Service và endpoint chỉnh Xu/XP dùng khung T023: kiểm `delta`, ghi chú, tự nhắm mình, số âm và `amount_overflow`; tạo `CoinTransaction` hoặc `XpAdjustment` gắn `AdminActionId`. (QĐ3d, QĐ4, C7)
+- [ ] T038 Test `Http/AdminAdjustmentHttpTests.cs`: `CoinsAndXp_Anonymous401_User403_Admin200`; `Self_LockCoinsXp_Returns409CannotTargetSelf`; `InvalidDelta_Returns400` (thiếu, 0, ±10001); `BoundaryDelta_PlusMinus10000_Accepted`; `InvalidNote_Returns400` (thiếu, 2 hoặc 201 ký tự, toàn khoảng trắng); `BoundaryNote_3And200_AcceptedAndTrimmed`; `MissingOrEmptyRequestId_Returns400`; `UnknownUser_Returns404`; `CoinsBelowZero_Returns409WithoutChangeOrAction`; `XpBelowZero_Returns409WithoutChangeOrAction`; `AdjustToExactlyZero_Succeeds`; `Overflow_Returns409WithoutChange`; `Success_WritesOneLedgerRowLinkedToOneAction`; `XpDecrease_LowersLevel_AndZeroXpLeavesLeaderboard`. (QĐ3d, QĐ4, QĐ5, C7)
+- [ ] T039 Test `Integration/AdminAdjustmentConcurrencyTests.cs`, test nào cũng gọi `XpInvariant`:
+  - Hai request: `TwoCoinDebits_OnlyOneFits_OneSucceedsOne409`; `TwoXpDebits_OnlyOneFits_OneSucceedsOne409`; `TwoCredits_NoLostUpdate` (Xu và XP).
+  - Gửi trùng: `SameRequestId_Concurrent_OneAppliedOneDuplicateRequest` (Xu và XP); `SameRequestIdDifferentDelta_ReturnsDuplicateAndDoesNotApply`.
+  - Với luồng khác: `AdjustVsShopPurchase_KeepsInvariant`; `AdjustVsPracticeSubmit_KeepsInvariant`; `AdjustVsMatchSettlementContainingAdminAndTarget_NoDeadlockAndKeepsInvariant` (nhiều vòng). (QĐ3d, C9)
+- [ ] T040 Test độ nhạy `AdminAdjustmentSensitivityTests.cs` cho **M3**: `AdjustCoins_WithoutRowLocks_LosesUpdate` và `AdjustXp_WithoutRowLocks_LosesUpdate`. Chạy **M5** cho Xu và XP. Chạy lại **M4** với cả hai loại chỉnh số dư. (QĐ3d, QĐ4)
+- [ ] T041 **Checkpoint**: commit `feat: chỉnh Xu và XP có nhật ký, chống gửi trùng`, push, CI xanh.
+
+## Đợt 7: Tra cứu và xóa phòng
+
+- [ ] T042 `GET /api/admin/rooms/{code}`: chuẩn hóa mã sang chữ hoa, dùng projection, không trả câu hỏi hay đáp án. (QĐ3c, C3)
+- [ ] T043 `DELETE /api/admin/rooms/{code}?requestId=`: khóa `Room` → kiểm RequestId → 404 → kiểm trạng thái → xóa và ghi nhật ký → commit. Giữ nguyên luồng xóa của chủ phòng. (QĐ3c, QĐ4, C9, Đ3)
+- [ ] T044 `GameBroadcaster.RoomDeletedAsync`: chỉ gửi sau khi commit và khi trạng thái trước khi xóa là `Lobby`; dùng `Error` có sẵn; lỗi gửi chỉ ghi log. Unit test trong `GameBroadcasterTests`: `RoomDeleted_SendsJoinRoomNotFoundToRoomGroup`; `RoomDeleted_SendFails_DoesNotThrow`. (QĐ3c)
+- [ ] T045 Test `Http/AdminRoomsHttpTests.cs`: `LookupAndDelete_Anonymous401_User403_AdminSuccess`; `Lookup_UnknownRoom_Returns404`; `Lookup_LowercaseCode_Works`; `Delete_DraftLobbyFinished_Returns204AndWritesAction`; `Delete_InProgress_Returns409RoomLiveWithoutAction`; `Delete_UnknownRoom_Returns404`; `DeleteRoom_SameRequestId_ReturnsDuplicateRequest` (tuần tự và đồng thời); `Delete_MissingOrEmptyRequestId_Returns400`; `DeleteLobby_ConnectedHostAndPlayer_ReceiveJoinRoomNotFound` (WebSocket thật); `DeleteFailed_DoesNotBroadcast`. (QĐ3c, QĐ4, QĐ5)
+- [ ] T046 Test `Integration/AdminRoomDeletionTests.cs`: `DeleteFinishedRoom_WithRewardsAndPractice_KeepsInvariants` (kiểm `XpInvariant` trước và sau; đủ dòng `MatchRewards`, `CoinTransactions`, `PracticeSessions`, `PracticeAnswers`; các FK thành NULL; nhật ký còn mã phòng); `DeleteRoom_BecomesInProgressWhileWaiting_Returns409`; `DeleteRoom_FailsBeforeCommit_KeepsRoomAndNoAction`. (QĐ3c, QĐ4)
+- [ ] T047 Chạy mutation **M7** (phần xóa phòng), **M15** và **M4** (phần xóa phòng). (QĐ3c, QĐ4, C9)
+- [ ] T048 **Checkpoint**: commit `feat: quản trị viên tra cứu và xóa phòng`, push, CI xanh.
+
+## Đợt 8: Thống kê và SQL production
+
+- [ ] T049 `GET /api/admin/stats`: số trận tính theo `VietnamDay` với cận đổi sang UTC; luôn trả đủ 4 trạng thái phòng. (QĐ3a, Đ4)
+- [ ] T050 Test `Integration/AdminStatsTests.cs`. DB test dùng chung, nên so **chênh lệch trước/sau** hoặc dùng `FakeTimeProvider` với ngày riêng cho mỗi test: `Stats_FinishedToday_UsesVietnamMidnightBoundaries` (ngay trước, đúng và ngay sau mốc 17:00 UTC); `Stats_Last7Days_IncludesTodayAndPreviousSix`; `Stats_OnlyFinishedRoomsCountAsMatches`; `Stats_RoomsByStatus_AllFourPresent`; `Stats_UsersRoomsAiPractice_MatchSeededData` (AI chỉ tính `global`, XP chỉ tính hôm nay); `Stats_NoCountersForDay_ReturnsZero`. Test HTTP: `Stats_Anonymous401_User403_Admin200`. (QĐ3a, QĐ5)
+- [ ] T051 Test rà soát `AdminEndpoints_AllRequireAdminPolicyAndRateLimit`: duyệt mọi endpoint `/api/admin/*` đã đăng ký, xác nhận có policy `Admin`, có rate limit `admin`, không có `[AllowAnonymous]` và danh sách khớp đúng 9 endpoint trong `plan.md`, để endpoint mới không bị sót. (QĐ5)
+- [ ] T052 Xuất `D:\IT_Code\Quiz_Battle\sql\006-AddAdmin.sql` (ngoài repo) bằng lệnh trong `plan.md`. Kiểm `DROP`, `DELETE`, `TRUNCATE`, vị trí `ADD CONSTRAINT`, cặp transaction và RLS; ghi kích thước và SHA-256. (QĐ7, C12)
+- [ ] T053 Chạy file SQL **hai lần** trên DB tạm ở `AddPracticeMode` có dữ liệu mẫu, rồi xóa **đúng** DB tạm đó. Ghi kết quả: mã thoát, dữ liệu trước/sau, lịch sử migration, CHECK, RLS. Không chạm DB dev hay production. (QĐ7)
+- [ ] T054 Cập nhật `README.md`: tính năng, thứ tự migration rồi deploy, SQL cấp/thu quyền, hạn chế chính. **Checkpoint**: commit `feat: thống kê quản trị và hướng dẫn triển khai`, push, CI xanh. (QĐ3a, QĐ7)
+
+## Đợt 9: Frontend cho phiên đăng nhập và phòng
+
+- [ ] T055 Thêm `role` vào `AuthUser`, sửa dữ liệu mẫu trong test. Thêm `AdminRoute` và link trong `AppHeader` (điện thoại và desktop). Đợt này chưa đăng ký route `/admin`, nên **chưa hiện link** để tránh dẫn tới trang trống; hiện link ở T060. (QĐ6, C11)
+- [ ] T056 `LoginPage` hiện thông báo riêng cho `ACCOUNT_LOCKED`. Khi host kết nối thất bại, gọi `getMe()` như `plan.md` mô tả; không gọi với người chơi dùng `sessionToken`. (QĐ2, Đ2)
+- [ ] T057 Khi phòng bị xóa, PlayPage chuyển về `/join` kèm thông báo; RoomLivePage hiện thông báo và link về `/dashboard`, kể cả khi đã có `RoomState`. Phần nhận biết lỗi là hàm thuần trong `sessionErrors.ts`. (QĐ3c)
+- [ ] T058 Test Vitest: `sessionErrors.test.ts` (chỉ `JoinRoom/not_found` được coi là phòng bị xóa); `LoginPage` với `ACCOUNT_LOCKED`; `PlayPage` và `RoomLivePage` khi phòng bị xóa; `GameConnectionProvider`: host lỗi kết nối → gọi `getMe()`, 401 → phiên bị xóa, lỗi mạng → vẫn thử lại, người chơi → không gọi `getMe()`; `AdminRoute` với user thường, admin và phiên cũ thiếu `role`. (QĐ2, QĐ3c, QĐ6)
+- [ ] T059 **Checkpoint**: commit `feat: giao diện xử lý tài khoản bị khóa và phòng bị xóa`, push, CI xanh.
+
+## Đợt 10: Trang `/admin`
+
+Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọc của T061), **10b** (phần còn lại).
+
+- [ ] T060 Thêm API client, kiểu dữ liệu và hook TanStack Query (`retry: false` cho mutation, làm mới danh sách liên quan và nhật ký sau khi ghi). Thêm trang `/admin`, đăng ký route và **hiện link** cho admin. (QĐ6)
+- [ ] T061 Làm bốn phần: thống kê; danh sách/tìm user; tra cứu và xóa phòng; nhật ký. Phần nào cũng đủ ba trạng thái tải/lỗi/rỗng; gặp 403 thì báo mất quyền. Khóa, mở khóa, xóa phòng và chỉnh Xu/XP đều có bước xác nhận; ẩn nút khóa và chỉnh số dư ở dòng của chính mình. RequestId sinh khi mở hộp thoại; `duplicate_request` báo là đã ghi nhận. Dùng token có sẵn, mỗi component không quá ~150 dòng. (QĐ3, QĐ6, C9)
+- [ ] T062 Test Vitest:
+  - `adminAdjustment.test.ts`: kiểm `delta` và ghi chú ở các giá trị biên.
+  - `AdminPage` và các phần con: tải, lỗi, rỗng, có dữ liệu, 403; link chỉ hiện với admin ở cả điện thoại và desktop.
+  - Hộp thoại: chưa xác nhận thì không gọi API; nút bị khóa khi đang gửi; gửi lại khi hộp thoại còn mở dùng **cùng** RequestId; đóng rồi mở lại dùng RequestId **mới**; `duplicate_request` báo đã ghi nhận và tải lại dữ liệu; lỗi 409 khác được hiển thị; mutation không tự gửi lại. (QĐ6, C9)
+- [ ] T063 Kiểm tay ở 375px và desktop, gồm cả dùng bàn phím. Chạy `lint.mjs` và `inspect.mjs` của skill giao diện nếu có trên máy và sửa hết FAIL; nếu không chạy được thì báo rõ. **Checkpoint cuối**: rà bảng đối chiếu, commit `feat: trang quản trị`, push, CI xanh. **Không merge** cho tới khi người dùng xác nhận đã chạy migration production. (QĐ6, QĐ7)
+
+---
+
+## Phụ thuộc
+
+`Đợt 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10`
+
+- Đợt 6 dùng khung transaction ở T023. Đợt 7 dùng helper WebSocket ở T029.
+- Thứ tự trên là cố định để mỗi lần push đều dễ kiểm. `[P]` hiện không dùng cho task nào vì các task trong cùng đợt phụ thuộc nhau.
+- Đ1–Đ4 cần chốt trước các đợt liên quan: Đ1 trước đợt 4, Đ2 trước đợt 5, Đ3 trước đợt 7, Đ4 trước đợt 8.
+
+## Đối chiếu quyết định → task và test
+
+| Quyết định | Nội dung | Task | Test |
+|---|---|---|---|
+| **1** | Cột `Role`, mặc định và CHECK | T001–T003 | T004 `NewUser_DefaultsTo…`, `Users_InvalidRole…` |
+| **1** | Chỉ cấp quyền bằng SQL, không có API | T015, T054 | T051 (danh sách endpoint cố định) |
+| **1** | Role đọc từ DB, không từ claim; thu quyền có hiệu lực ngay | T009, T010, T015 | T008 (JWT không có role), T019 `SameToken_RoleGrantedThenRevoked…`, M2 |
+| **2** | `LockedAt`, `TokenVersion` và claim `tv` | T001–T003, T008 | T004, T008 |
+| **2** | Một truy vấn mỗi request; khóa hoặc lệch version → 401 | T009, T010 | T012, M1, M10, M11 |
+| **2** | Khóa tăng version; mở khóa không giảm | T024 | T025 `Lock_OldToken…`, `Unlock_KeepsVersion…` |
+| **2** | Đăng nhập khi bị khóa → 403 `ACCOUNT_LOCKED` | T011, T056 | T011, T012, T058 |
+| **2** | SignalR: chủ phòng bị khóa | T030, T031 | T033, M12, M13 |
+| **2** | SignalR: người chơi có tài khoản bị khóa | T032 | T032, T033, T034, M14 |
+| **2** | Không khóa chính mình; khóa được admin khác | T024 | T025, M5 |
+| **3a** | Thống kê theo ngày VN | T049 | T050 |
+| **3b** | Tìm, phân trang, khóa/mở khóa user | T022–T024 | T025, T026 |
+| **3c** | Chỉ xóa phòng khác `InProgress` (`room_live`) | T042, T043 | T045, T046, M15 |
+| **3c** | FK `SET NULL`, giữ bất biến XP/Xu | T043 | T046 `DeleteFinishedRoom…KeepsInvariants` |
+| **3c** | Báo người trong phòng `Lobby` bằng sự kiện có sẵn | T044, T057 | T044, T045 `DeleteLobby_Connected…`, T058 |
+| **3d** | Ghi chú 3–200, `delta` khác 0 và ≤ 10000, không tự chỉnh mình | T037 | T038, M5 |
+| **3d** | Xu: `AdminAdjustment`, CHECK mới, âm → `insufficient_balance` | T001–T003, T037 | T004, T038, T039 |
+| **3d** | XP: `XpAdjustments`, âm → 409 | T001–T003, T037 | T004, T038, T039 |
+| **3d** | Bất biến XP ba nguồn, sửa `CLAUDE.md`, chú thích và helper | T001, T005 | T006 và mọi test gọi `XpInvariant` |
+| **3d** | Cấp độ và bảng xếp hạng khi XP giảm | T037 | T038 `XpDecrease_LowersLevel…` |
+| **3d** | Khóa `Users` theo `Id` | T023, T037 | T026 `CrossAdmins…`, T039, T040, M3, M6 |
+| **4** | Bảng nhật ký, đích không FK, `AdminUserId` RESTRICT | T001–T003 | T004 `DeleteAdmin…`, `DeleteTargetUser…` |
+| **4** | Ghi cùng transaction | T023, T043 | T026, T046, M4 |
+| **4** | API nhật ký chỉ đọc | T017 | T019 |
+| **5** | 401/403/200 cho từng endpoint | T015 | T019, T025, T038, T045, T050, T051 |
+| **5** | Policy chạy trước rate limit; rate limit riêng | T015, T016 | T019 (hai test 61 request), T051, M9 |
+| **5** | Lỗi 400/409 có `code` | T017, T022, T024, T037, T043 | T019, T025, T038, T045 |
+| **6** | `role` trong `UserDto`; link và trang chỉ cho admin | T018, T055, T060 | T019, T058, T062 |
+| **6** | Xác nhận trước thao tác ghi; đúng hệ thiết kế | T061, T063 | T062, T063 |
+| **7** | Một migration, RLS cho bảng mới | T003 | T004 `NewTables_HaveRlsEnabled` |
+| **7** | SQL idempotent, đúng một `DROP` | T003, T052 | T052, T053 |
+| **7** | SQL cấp admin đầu tiên | T054 (`plan.md` mục Migration) | T019 (cấp/thu quyền bằng SQL) |
+
+### Điểm chốt ở vòng duyệt
+
+| # | Task | Test |
+|---|---|---|
+| C1 | T009, T031 | T033, M12 |
+| C2 | T032 | T032–T034, M14 |
+| C3 | T042 | T045 |
+| C4 | T010 | T012 (ba test `TokenWithoutVersion_*`), M10 |
+| C5 | T029, T030 | T033, M12, M13 |
+| C6 | T002, T003 | T004 |
+| C7 | T002, T037 | T004, T038 |
+| C8 | T024 | T025 |
+| C9 | T002, T023, T043, T061 | T004, T026, T039, T045, T062, M7, M8 |
+| C10 | T016 | T019 |
+| C11 | T018, T055 | T019, T058 |
+| C12 | T003 | T004, T052, T053 |
+
+### Mutation
+
+| M | Nội dung | Chạy ở | Test phải đỏ |
+|---|---|---|---|
+| M1 | Bỏ so `TokenVersion` | T013 | T012 `OldToken_AfterLockThenUnlock_Returns401` |
+| M2 | Đọc role từ claim | T020 | T019 `SameToken_RoleGrantedThenRevokedBySql_Returns200Then403` |
+| M3 | Bỏ `FOR UPDATE` | T040 | T039 `TwoCredits_NoLostUpdate` khi ép bằng barrier; hai test `*_WithoutRowLocks_LosesUpdate` ở T040 chứng minh điều này tự động |
+| M4 | Ghi nhật ký ngoài transaction | T027, T040, T047 | T026 `Write_FailsBeforeCommit…`, T046 `DeleteRoom_FailsBeforeCommit…` |
+| M5 | Bỏ kiểm tự nhắm mình | T027, T040 | T025 `Lock_Self…`, T038 `Self_LockCoinsXp…` |
+| M6 | Chỉ khóa user đích | T027 | T026 `CrossAdmins_ManyRounds_NoDeadlock` khi ép bằng barrier; `CrossAdmins_TargetOnlyLock_Deadlocks` chứng minh điều này tự động |
+| M7 | Bỏ kiểm RequestId sau khi khóa | T027, T047 | T026 `Lock_SameRequestId…`, T045 `DeleteRoom_SameRequestId…` |
+| M8 | Bỏ bắt lỗi `23505` | T027 | T026 `DuplicateRequestId_TwoAdmins…` |
+| M9 | Kiểm role trong controller | T020 | T019 `NonAdmin_61Requests…` |
+| M10 | Thiếu `tv` thì bỏ qua so version | T013 | T012 `TokenWithoutVersion_AfterLockThenUnlock_Returns401` |
+| M11 | Bỏ kiểm `LockedAt` | T013 | T012 `LockedAtSetBySqlOnly_Returns401` |
+| M12 | Bỏ kiểm ở method host | T035 | T033 `Host_LockedAfterJoin_StartEndNextRejected` |
+| M13 | Bỏ policy `HubAccess` | T035 | T033 `Connect_LockedOrStaleVersion_IsRejected` |
+| M14 | Bỏ kiểm ở `SubmitAnswer` | T035 | T033 `Player_LockedAfterJoin_SubmitRejected…` |
+| M15 | Kiểm trạng thái phòng trước khi khóa | T047 | T046 `DeleteRoom_BecomesInProgressWhileWaiting…` |
+
+Lớp có thể che từng mutation và cách test tránh bị che: xem bảng Mutation trong [plan.md](./plan.md). M3 và M6 dùng cờ `internal`: test độ nhạy **xanh** khi quan sát được lỗi do mutation gây ra. Các mutation khác sửa code tạm: test phải **đỏ**.

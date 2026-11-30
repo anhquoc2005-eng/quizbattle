@@ -1,0 +1,318 @@
+# Implementation Plan: Trang quản trị
+
+**Branch**: `feat/admin` | **Date**: 2026-11-30 | **Spec**: [spec.md](./spec.md)
+
+## Summary
+
+Thêm 3 cột vào `Users`, 1 cột vào `CoinTransactions`, 2 bảng (`AdminActions`, `XpAdjustments`) và 9 endpoint dưới `/api/admin`. `OnTokenValidated` đọc trạng thái tài khoản từ DB mỗi request rồi đặt role vào `HttpContext.Items` cho policy admin. Mỗi thao tác ghi là một transaction: khóa dòng → kiểm RequestId → kiểm nghiệp vụ → ghi dữ liệu và nhật ký → commit. Không thêm sự kiện SignalR.
+
+## Technical Context
+
+**Language/Version**: C# / .NET 8; TypeScript + React 18
+**Storage**: PostgreSQL, một migration `AddAdmin`
+**Dependencies**: production không thêm gói. `QuizBattle.Tests` thêm `Microsoft.AspNetCore.SignalR.Client` **8.0.34**, cùng phiên bản với `Mvc.Testing` đang dùng.
+**Testing**: xUnit (Postgres thật qua `DatabaseFixture`, HTTP và hub qua `ApiFactory`); Vitest + jsdom
+**Cấu hình mới**: không có
+
+## Constitution Check (CLAUDE.md)
+
+| Quy tắc | Đáp ứng |
+|---|---|
+| Controller/Hub → Service → Repository | `AdminController` → `IAdminService` → `IAdminRepository`. `OnTokenValidated` và hub gọi `IAccountAccessService`, không đụng `DbContext` |
+| Không trả Entity | DTO riêng cho từng request/response |
+| Khóa `Users` theo `Id` | Một câu `ORDER BY "Id" FOR UPDATE` cho admin và user đích |
+| `Room` trước `Users` | Xóa phòng khóa `Rooms`, sau đó FK của nhật ký mới lấy `KEY SHARE` trên dòng admin |
+| Sự kiện SignalR cố định | Dùng lại `Error` |
+| Thư viện mới phải được đồng ý | `SignalR.Client` chỉ ở test, đã được duyệt (C5); ghi vào dòng Test trong `CLAUDE.md` |
+| Thiết kế true-black-flat | Dùng token, class và `ConfirmDialog` sẵn có |
+
+## Schema (migration `AddAdmin`)
+
+### `Users`
+| Cột | Kiểu | Ràng buộc |
+|---|---|---|
+| `Role` | `varchar(20)` | `NOT NULL DEFAULT 'user'`, `CK_Users_Role`: `"Role" IN ('user','admin')` |
+| `LockedAt` | `timestamptz` | `NULL` |
+| `TokenVersion` | `int` | `NOT NULL DEFAULT 0` |
+
+`UserRole` là enum, cần converter sang chữ thường như `PracticeXpReason`: `HasConversion<string>()` mặc định ghi `User`/`Admin` nên vi phạm CHECK.
+
+### `AdminActions`
+| Cột | Kiểu | Ràng buộc |
+|---|---|---|
+| `Id` | `uuid` | PK |
+| `RequestId` | `uuid` | `NOT NULL`, unique `IX_AdminActions_RequestId` |
+| `AdminUserId` | `uuid` | `NOT NULL`, FK `Users` **RESTRICT** |
+| `Action` | `varchar(30)` | `NOT NULL` |
+| `TargetUserId`, `TargetRoomId` | `uuid` | `NULL`, **không FK** |
+| `TargetRoomCode` | `varchar(6)` | `NULL` |
+| `Amount` | `int` | `NULL` |
+| `Note` | `varchar(200)` | `NULL` |
+| `CreatedAt` | `timestamptz` | `NOT NULL` |
+
+- Index: `("CreatedAt" DESC, "Id" DESC)` để phân trang; index FK `AdminUserId`.
+- `CK_AdminActions_Shape` chỉ cho ba dạng. Phần nào bắt buộc có giá trị đều ghi `IS NOT NULL`, vì CHECK của Postgres cho qua khi biểu thức ra NULL:
+
+| `Action` | Bắt buộc có | Bắt buộc NULL |
+|---|---|---|
+| `lock_user`, `unlock_user` | `TargetUserId` | `TargetRoomId`, `TargetRoomCode`, `Amount`, `Note` |
+| `delete_room` | `TargetRoomId`, `TargetRoomCode` | `TargetUserId`, `Amount`, `Note` |
+| `adjust_coins`, `adjust_xp` | `TargetUserId`, `Amount <> 0`, `Note` | `TargetRoomId`, `TargetRoomCode` |
+
+**Vì sao `RESTRICT`**: `CASCADE` xóa cả nhật ký, `SET NULL` làm mất người thực hiện. App không có chức năng xóa tài khoản nên `RESTRICT` chỉ ảnh hưởng thao tác SQL tay.
+
+### `XpAdjustments`
+`Id` PK; `UserId` FK `Users` CASCADE, có index; `Delta int` với `CK_XpAdjustments_Delta_NonZero`; `AdminActionId NOT NULL`, unique, FK `AdminActions` RESTRICT; `CreatedAt timestamptz`.
+
+### `CoinTransactions`
+Thêm `AdminActionId uuid NULL`, FK `AdminActions` RESTRICT và unique index có lọc `IS NOT NULL`. `CK_CoinTransactions_ReasonShape` mới:
+
+```sql
+   ("Reason" = 'MatchReward'  AND "Amount" > 0 AND "UserAvatarItemId" IS NULL     AND "AdminActionId" IS NULL)
+OR ("Reason" = 'ShopPurchase' AND "Amount" < 0 AND "UserAvatarItemId" IS NOT NULL AND "AdminActionId" IS NULL)
+OR ("Reason" = 'AdminAdjustment' AND "UserAvatarItemId" IS NULL AND "MatchRewardId" IS NULL
+    AND "RoomId" IS NULL AND "AdminActionId" IS NOT NULL)
+```
+
+Dòng cũ có `AdminActionId` NULL nên vẫn hợp lệ. `CK_CoinTransactions_Amount_NonZero` giữ nguyên.
+
+### Thứ tự lệnh trong migration
+EF thường sinh `DROP CONSTRAINT` ở đầu và `ADD` ở cuối. Phải sửa tay: thêm cột → tạo bảng → tạo index/FK → `DROP CONSTRAINT "CK_CoinTransactions_ReasonShape"` → **ngay sau đó** `ADD` lại → bật RLS cho hai bảng mới (không policy, không `FORCE`). Không dùng `suppressTransaction`.
+
+`Down` chỉ chạy được khi chưa có dòng `AdminAdjustment`, nếu không CHECK cũ sẽ bị vi phạm. Không chạy `Down` trên production.
+
+## Xác thực và quyền
+
+```
+OnTokenValidated
+  1. Đọc sub (Guid) và claim "tv": thiếu = 0; có nhưng không phải số nguyên = từ chối
+  2. IAccountAccessService.GetAccessAsync(userId)
+       → SELECT "LockedAt", "TokenVersion", "Role" ... WHERE "Id" = @id   (AsNoTracking, projection)
+  3. Không có user, LockedAt khác NULL hoặc TokenVersion khác tv
+       → Items[Rejected] = true; context.Fail(...)
+  4. Hợp lệ → Items[Role] = role từ DB
+```
+
+- **Policy `Admin`**: yêu cầu đã đăng nhập **và** `(ctx.Resource as HttpContext)?.Items[Role]` là `Admin`. Đặt `[Authorize(Policy = "Admin")]` một lần ở `AdminController`. Ẩn danh → 401, user thường → 403. Policy chạy trong `UseAuthorization`, **trước** `UseRateLimiter` (`Program.cs:181-182`), nên 403 không bao giờ bị tính lượt.
+- **Policy `HubAccess`** gắn vào `MapHub<GameHub>`: đạt khi **không có** `Items[Rejected]`. Khách và JWT hết hạn không có cờ này nên giữ hành vi cũ. Policy này không yêu cầu đăng nhập.
+- **Lỗi 401**: `UseStatusCodePages` trả ProblemDetails, không có `code`, như hiện tại. Ở `POST /api/rooms/{code}/players` (ẩn danh), `GetOptionalUserId()` ném 401 `token_invalid`, không biến người dùng thành khách.
+- **DB lỗi**: không bắt exception trong `OnTokenValidated`; kết quả phải là 500. Frontend chỉ xóa phiên khi gặp 401.
+- **Đăng nhập**: kiểm mật khẩu **trước**, rồi mới kiểm `LockedAt` và ném `ForbiddenException("...", "ACCOUNT_LOCKED")`. Nếu tài khoản bị khóa giữa lúc đọc user và phát token, token mang version cũ nên bị từ chối ở lần dùng đầu tiên.
+- **Tên claim**: `tv`, kiểu số nguyên. Role **không** nằm trong JWT.
+
+### Vì sao "thiếu claim = version 0" vẫn an toàn (C4)
+`TokenVersion` bắt đầu từ 0 và chỉ tăng. Khóa lần đầu đưa version lên 1, nên token cũ không có claim (0) sẽ lệch version vĩnh viễn, kể cả sau khi mở khóa. Token sống 60 phút nên sau một giờ kể từ lúc deploy không còn token loại này.
+
+### Chi phí: vì sao không cache
+- Mỗi request REST có JWT thêm **một** truy vấn theo khóa chính, chỉ lấy 3 cột. Thời gian chủ yếu là một lượt đi về tới DB, vì backend và DB cùng vùng.
+- `DbContext` trả kết nối về pool sau truy vấn, không giữ suốt request.
+- WebSocket chỉ xác thực lúc kết nối: một lần ở `negotiate` và một lần ở bước nâng cấp. Các method host thêm một truy vấn mỗi lần gọi (C1).
+- `SubmitAnswer` thêm một truy vấn khi người chơi có tài khoản, không thêm gì với khách. `JoinRoom` của người chơi không thêm truy vấn vì snapshot đã nạp `Users`.
+- Request ẩn danh không thêm truy vấn.
+- Cache dù chỉ vài giây cũng làm sai yêu cầu "có hiệu lực ngay", và khi có nhiều instance thì cần thêm cơ chế xóa cache chéo. Chỉ xem lại nếu đo được đây là điểm nghẽn.
+
+## Real-time
+
+| Tình huống | Cách xử lý |
+|---|---|
+| Kết nối mới với JWT của tài khoản bị khóa hoặc lệch version | Policy `HubAccess` → 401 ngay ở `negotiate` |
+| Chủ phòng bị khóa khi đã kết nối | Trước `JoinRoom` (host), `StartGame`, `EndQuestion`, `NextQuestion`, hub gọi `IAccountAccessService.EnsureActiveAsync(userId, tv)`. Không đạt → `UnauthorizedException` → `Error/unauthorized` |
+| Người chơi có tài khoản bị khóa | `JoinAsPlayerAsync` kiểm `snapshot.Users`; `SubmitAnswerSnapshot` có thêm `IsAccountLocked`, service kiểm trước khi chấm → `Error/unauthorized` |
+| Khách | Không kiểm tài khoản |
+| Phòng `Lobby` bị xóa | Sau khi commit, `GameBroadcaster.RoomDeletedAsync(code)` gửi `Error { JoinRoom, not_found, "Phòng đã bị quản trị viên xóa." }` tới group. Lỗi gửi chỉ ghi log, API vẫn trả 204 vì phòng đã xóa |
+
+Kiểm tra tài khoản dùng **cùng một hàm** cho REST và hub (so cả `LockedAt` lẫn `TokenVersion`), nên khóa rồi mở khóa cũng không làm kết nối cũ dùng lại được.
+
+**C1: kiểm mỗi lần gọi hay ngắt kết nối?** Ngắt kết nối cần ánh xạ user → connection trong RAM; cách này bỏ sót tài khoản bị khóa bằng SQL và kết nối ở instance khác. Kiểm từ DB đúng trong cả hai trường hợp. Đổi lại, kết nối cũ vẫn nhận sự kiện. Không dùng `GameHubExceptionFilter` để kiểm quyền; filter này chỉ chuyển exception thành `Error`. Hub ném `UnauthorizedException`, **không** ném `ForbiddenException`, vì filter sẽ chuyển loại sau thành `unknown`.
+
+**Frontend (đợt 9)**
+- *Kết nối bị từ chối*: `@microsoft/signalr` 10.0.11 bọc lỗi `negotiate` thành `FailedToNegotiateWithServerError`, không còn `statusCode`. Không dò chuỗi lỗi. Khi là host (không có `sessionToken`) và một lần thử thất bại (`start()` hoặc lần tự kết nối lại có `retryReason`), gọi `getMe()`. Gặp 401 thì client chung xóa phiên và `ProtectedRoute` đưa về đăng nhập; lỗi mạng/5xx thì tiếp tục thử như cũ. Không gọi `getMe()` mới khi lần trước chưa xong.
+- *Phòng bị xóa*: PlayPage chuyển về `/join` kèm `notice` là thông báo từ server. RoomLivePage thay phòng chờ bằng thông báo và link về `/dashboard`.
+
+## API
+
+Tất cả dùng `[Authorize(Policy = "Admin")]` và `[EnableRateLimiting("admin")]` ở cấp controller. Lỗi chung: 401, 403, 429 `ADMIN_RATE_LIMIT`.
+
+| Endpoint | Đầu vào | Thành công | Lỗi riêng |
+|---|---|---|---|
+| `GET /api/admin/stats` | | 200 `AdminStatsDto` | |
+| `GET /api/admin/users` | `search?` (≤ 100), `page=1`, `pageSize=20` (≤ 50) | 200 `PagedResult<AdminUserDto>` | 400 `invalid_search`, `invalid_page` |
+| `POST /api/admin/users/{id}/lock` | `{ requestId }` | 204 | 404 `user_not_found`; 409 `cannot_target_self`, `already_locked` |
+| `POST /api/admin/users/{id}/unlock` | `{ requestId }` | 204 | 404 `user_not_found`; 409 `not_locked` |
+| `POST /api/admin/users/{id}/coin-adjustments` | `{ requestId, delta, note }` | 200 `{ coinBalance }` | 400 `invalid_delta`, `invalid_note`; 404 `user_not_found`; 409 `cannot_target_self`, `insufficient_balance`, `amount_overflow` |
+| `POST /api/admin/users/{id}/xp-adjustments` | `{ requestId, delta, note }` | 200 `{ totalXp, level }` | 400 `invalid_delta`, `invalid_note`; 404 `user_not_found`; 409 `cannot_target_self`, `insufficient_xp`, `amount_overflow` |
+| `GET /api/admin/rooms/{code}` | | 200 `AdminRoomDto` | 404 `room_not_found` |
+| `DELETE /api/admin/rooms/{code}` | query `requestId` | 204 | 404 `room_not_found`; 409 `room_live` |
+| `GET /api/admin/actions` | `page=1`, `pageSize=20` (≤ 50) | 200 `PagedResult<AdminActionDto>` | 400 `invalid_page` |
+
+Mọi thao tác ghi còn có 400 `invalid_request_id` và 409 `duplicate_request`.
+
+**DTO**
+- `AdminStatsDto`: `totalUsers`, `roomsByStatus { draft, lobby, inProgress, finished }`, `finishedMatchesToday`, `finishedMatchesLast7Days`, `aiCallsToday`, `practiceXpToday`.
+- `AdminUserDto`: `id`, `email`, `displayName`, `role`, `isLocked`, `lockedAt`, `level`, `totalXp`, `coinBalance`, `createdAt`.
+- `AdminRoomDto`: `code`, `topic`, `status`, `hostDisplayName`, `playerCount`, `createdAt`.
+- `AdminActionDto`: `id`, `adminUserId`, `adminDisplayName`, `action`, `targetUserId`, `targetRoomCode`, `amount`, `note`, `createdAt`.
+- `PagedResult<T>`: `items`, `page`, `pageSize`, `totalCount`.
+
+**Quy ước**
+- `requestId`, `delta`, `note` khai báo nullable và kiểm trong service, để trường bị thiếu vẫn có `code`. JSON sai kiểu (ví dụ `delta: 1.5`) vẫn là lỗi 400 mặc định của ASP.NET, không có `code`.
+- Tìm kiếm: `ILIKE` trên `Email` hoặc `DisplayName`, escape `\`, `%`, `_`. Sắp theo `CreatedAt DESC, Id`. Chưa thêm index trigram: chỉ xem lại khi số user đủ lớn để tìm kiếm chậm.
+- Phân trang: giới hạn `page` để `(page - 1) * pageSize` không tràn `int`; vượt giới hạn → `invalid_page`.
+- **Rate limit**: cửa sổ cố định, 60 request/phút theo `sub`. Đủ cho thao tác tay (mỗi lần mở trang mất vài request) và vẫn chặn được script chạy hàng loạt.
+- **Thống kê**: `today = VietnamDay.DayOf(now)`. Trận hôm nay: `Status = Finished` và `EndedAt` trong `[NextResetAt(today - 1), NextResetAt(today))`. 7 ngày: thay cận dưới bằng `NextResetAt(today - 7)`. Đổi cận sang UTC trước khi truy vấn, vì Npgsql chỉ nhận `DateTimeOffset` có offset 0 cho `timestamptz`. Lượt AI: `AiUsageDaily(today, AiQuotaScopes.Global)`. XP ôn tập: `SUM(PracticeXpDaily.Xp)` của `today`. Không có dòng thì trả 0.
+
+## Transaction
+
+### Thao tác lên user (khóa, mở khóa, chỉnh Xu, chỉnh XP)
+```
+Service: kiểm đầu vào (400); kiểm tự nhắm mình trừ khi mở khóa (409)       -- chưa mở transaction
+BEGIN (READ COMMITTED)
+ 1. SELECT * FROM "Users" WHERE "Id" = ANY(@admin, @target) ORDER BY "Id" FOR UPDATE
+ 2. RequestId đã có trong AdminActions → 409 duplicate_request
+ 3. Không có user đích → 404
+ 4. Kiểm nghiệp vụ: already_locked / not_locked / insufficient_*
+ 5. Sửa Users; thêm AdminAction và CoinTransaction hoặc XpAdjustment (nếu có)
+ 6. SaveChanges; COMMIT
+    Vi phạm IX_AdminActions_RequestId → rollback, 409 duplicate_request
+```
+
+Mở khóa không cần kiểm tự nhắm mình: người đang gọi được API chắc chắn không bị khóa khi xác thực, nên sẽ nhận `not_locked`.
+
+**Vì sao khóa cả dòng admin**: khi thêm `AdminActions`, FK lấy `FOR KEY SHARE` trên dòng admin, xung đột với `FOR UPDATE`. Nếu chỉ khóa user đích:
+- A chỉnh B giữ khóa B và chờ A, B chỉnh A giữ khóa A và chờ B → deadlock `40P01`.
+- Kết thúc trận khóa `Users` theo `Id` cũng tạo vòng chờ tương tự khi trận có cả admin và user đích.
+
+Một câu khóa cả hai theo `Id` giữ đúng thứ tự mà `CLAUDE.md:60` yêu cầu.
+
+**Vì sao kiểm RequestId sau khi có khóa**: hai request trùng của cùng một admin phải xếp hàng ở khóa. Request sau chạy câu lệnh mới (READ COMMITTED) nên thấy dòng vừa commit và trả `duplicate_request`, không trả nhầm `already_locked`. Unique index vẫn cần cho trường hợp **hai admin khác nhau**, nhắm hai user khác nhau, dùng cùng RequestId: họ không chung khóa nào, nên phải bắt lỗi `23505` để trả 409 thay vì 500.
+
+**Cộng số**: cộng bằng `long` rồi mới kiểm. Kết quả âm → `insufficient_*`; vượt `int.MaxValue` → 409 `amount_overflow`, không để số bị tràn.
+
+### Xóa phòng
+```
+BEGIN (READ COMMITTED)
+ 1. SELECT * FROM "Rooms" WHERE "Code" = @code FOR UPDATE
+ 2. RequestId đã có → 409 duplicate_request          -- kể cả khi bước 1 không thấy phòng
+ 3. Không có phòng → 404
+ 4. Status = InProgress → 409 room_live
+ 5. DELETE phòng; thêm AdminAction (TargetRoomId, TargetRoomCode)
+ 6. SaveChanges; COMMIT                              -- bắt 23505 như trên
+Sau commit, nếu trạng thái trước khi xóa là Lobby → RoomDeletedAsync(code)
+```
+
+- Bước 2 đứng trước bước 3 vì lần gửi lại luôn thấy phòng đã mất.
+- `JoinPlayer`, `StartGame` và timer cũng khóa dòng phòng bằng `FOR UPDATE`, nên trạng thái đọc sau khi có khóa là trạng thái mới nhất. Bên chờ sau khi phòng bị xóa sẽ nhận 404.
+- `ExecuteDeleteAsync` chạy ngay trong transaction đang mở. Không khóa tường minh dòng `Users`: thao tác này chỉ lấy `KEY SHARE` trên dòng admin sau khi đã khóa `Room`, đúng thứ tự `Room` → `Users`.
+
+**FK khi xóa phòng (đã đối chiếu với các file Configuration)**
+
+| Bảng | Khi xóa phòng | Ảnh hưởng bất biến |
+|---|---|---|
+| `Questions`, `Players`, `Answers` | CASCADE | Không phải nguồn XP/Xu |
+| `MatchRewards` (`RoomId`, `PlayerId`) | SET NULL | Dòng và `Xp` còn nguyên |
+| `CoinTransactions.RoomId` | SET NULL | Dòng và `Amount` còn nguyên |
+| `PracticeSessions.RoomId` | SET NULL | Không chứa XP |
+| `PracticeAnswers.QuestionId` | SET NULL | Dòng và `XpAwarded` còn nguyên |
+| `AdminActions.TargetRoomId` | Không FK | Nhật ký còn nguyên |
+
+`PracticeAnswers.SessionId` không đổi vì lượt ôn tập không bị xóa.
+
+## Project Structure (dự kiến, chưa tạo)
+
+```
+backend/
+  QuizBattle.Domain/
+    Entities/AdminAction.cs, XpAdjustment.cs; Enums/UserRole.cs, AdminActionType.cs
+  QuizBattle.Application/
+    Auth/IAccountAccessService.cs, AccountAccessService.cs
+    Common/ForbiddenException.cs
+    Admin/IAdminService.cs, AdminService.cs, IAdminRepository.cs, DTO
+  QuizBattle.Infrastructure/Persistence/
+    AdminRepository.cs                    # cờ/hook internal chỉ test dùng
+    Configurations/AdminAction*, XpAdjustment*; Migrations/…AddAdmin
+  QuizBattle.Api/
+    Controllers/AdminController.cs; Extensions/AccountAccessItems.cs
+    Program.cs, Hubs/GameHub.cs, Hubs/GameBroadcaster.cs
+frontend/src/
+  api/admin.ts, types/admin.ts, hooks/useAdmin*.ts, validation/adminAdjustment.ts
+  components/AdminRoute.tsx
+  pages/AdminPage/ (AdminPage, AdminStats, AdminUsers, AdminRoomDelete, AdminActions, AdjustDialog)
+```
+
+## Frontend
+- `AuthUser` có thêm `role: 'user' | 'admin'`. Phiên cũ trong `localStorage` có thể thiếu `role`; điều kiện `role === 'admin'` sẽ ẩn link cho tới khi `/api/auth/me` trả về. Sửa `role` trong `localStorage` chỉ làm hiện giao diện; server vẫn trả 403.
+- `AppHeader` thêm link ở **cả** menu điện thoại và thanh desktop. `AdminRoute` nằm trong `ProtectedRoute`; người không phải admin thấy trang không tìm thấy.
+- Gặp 403 giữa phiên vì quyền vừa bị thu: trang báo không còn quyền, không đăng xuất.
+- Khóa, mở khóa và xóa phòng dùng `ConfirmDialog` sẵn có. Chỉnh Xu/XP dùng `<dialog>` riêng có `delta`, ghi chú và bước xác nhận hiện rõ người nhận, loại và số lượng.
+- `crypto.randomUUID()` được gọi khi **mở** hộp thoại, không gọi khi bấm gửi. API này cần HTTPS hoặc `localhost`, nên thử trên điện thoại qua IP LAN bằng HTTP sẽ không chạy. Mutation đặt `retry: false`.
+- Khi gặp `duplicate_request`, báo "Thao tác này đã được ghi nhận", tải lại danh sách và nhật ký, không báo là thất bại.
+- Danh sách user là thẻ trên điện thoại, bảng không kẻ sọc trên desktop. `accent` chỉ dùng cho số liệu. Không dùng gradient, bóng hay icon trong vòng tròn.
+
+## Kế hoạch test
+
+Test DB cần `QUIZBATTLE_TEST_DB`. Biến này không có trong `.env`, nên ghép từ `POSTGRES_USER` và `POSTGRES_PASSWORD` với `Host=localhost;Port=5433;Database=postgres` (DB `postgres` như CI). Không in chuỗi này ra log. Trước khi báo cáo phải xác nhận số test bị bỏ qua là **0**.
+
+### Test hub bằng kết nối thật
+- `HttpMessageHandlerFactory = _ => Factory.Server.CreateHandler()`.
+- **Bắt buộc dùng WebSocket**: `Transports = WebSockets` và `WebSocketFactory` dùng `Factory.Server.CreateWebSocketClient()`. Với Long Polling, mỗi request đều qua `OnTokenValidated`; sau khi khóa, chính request đó bị 401 nên test vẫn xanh dù đã bỏ bước kiểm trong hub (che M12).
+- Khi dùng `WebSocketFactory` tùy chỉnh, tự gắn `access_token` vào query của URL. Cách này cũng kiểm luôn nhánh đọc token từ query trong `OnMessageReceived`, giống trình duyệt.
+- Đăng ký `On("Error")` trước khi gọi method và chờ bằng `TaskCompletionSource` có timeout; không dùng `Task.Delay` cố định.
+- Luôn có test đối chứng: tài khoản bình thường kết nối và gọi `StartGame` thành công. Nếu không, test từ chối có thể xanh chỉ vì cấu hình kết nối sai.
+
+### Mutation
+Mỗi mutation: test xanh → áp mutation → test nêu tên phải **đỏ đúng lý do** → khôi phục → test xanh. Ghi kết quả vào `tasks.md`.
+- **Cờ/hook `internal`** cho M3 và M6 (mẫu `ShopPurchaseSensitivityTests`): `UseRowLocks`, `LockAdminRow`, `BeforeWrite`. Test thường của M4 dùng hook `BeforeCommit`.
+- **Sửa code tạm rồi khôi phục** cho các mutation còn lại. Không thêm cờ tắt kiểm tra bảo mật vào code production. Không commit mutation; kiểm `git diff` sạch sau khi khôi phục.
+
+| M | Mutation | Lớp có thể che lỗi | Test phải đỏ |
+|---|---|---|---|
+| M1 | Bỏ so `TokenVersion` | `LockedAt` vẫn chặn khi còn khóa | `OldToken_AfterLockThenUnlock_Returns401` (khóa rồi **mở khóa**) |
+| M2 | Thêm claim role vào JWT và đọc role từ claim | Nếu chỉ đổi chỗ đọc, token không có claim nên admin nào cũng 403 và test thu quyền vẫn xanh | `SameToken_RoleGrantedThenRevokedBySql_Returns200Then403` |
+| M3 | Bỏ `FOR UPDATE` | Hai request chạy lệch nhau; CHECK `>= 0` chỉ chặn số âm, không chặn mất cập nhật; khóa `KEY SHARE` của FK không chặn lệnh cập nhật số dư | `AdjustCoins_WithoutRowLocks_LosesUpdate` và `AdjustXp_WithoutRowLocks_LosesUpdate` (barrier ép cả hai cùng đọc trước khi ghi): khi có mutation, bất biến bị phá |
+| M4 | Ghi nhật ký bằng context khác, ngoài transaction | Lỗi nghiệp vụ xảy ra trước khi ghi | `Write_FailsBeforeCommit_LeavesNoActionAndNoChange` (hook `BeforeCommit` ném lỗi sau `SaveChanges`) |
+| M5 | Bỏ kiểm tự nhắm mình | Giao diện ẩn nút; DB không chặn | `Self_LockCoinsXp_Returns409CannotTargetSelf` qua HTTP, cho cả ba thao tác |
+| M6 | Chỉ khóa dòng user đích | Cần đúng thời điểm mới deadlock | `CrossAdmins_TargetOnlyLock_Deadlocks` (barrier sau khi khóa, trước `SaveChanges`): khi có mutation phải thấy `40P01`. Tìm `PostgresException` trong cả chuỗi `InnerException` vì EF có thể bọc lỗi |
+| M7 | Bỏ bước kiểm RequestId sau khi khóa | Với chỉnh Xu/XP, unique index vẫn trả đúng 409 | `Lock_SameRequestId_ReturnsDuplicateRequest` (mutation trả `already_locked`) và `DeleteRoom_SameRequestId_ReturnsDuplicateRequest` (mutation trả 404) |
+| M8 | Bỏ bắt lỗi `23505` | Bước kiểm RequestId sau khi khóa chặn hết khi cùng admin | `DuplicateRequestId_TwoAdminsDifferentTargets_OneSucceedsOne409` (barrier `BeforeWrite`; mutation trả 500) |
+| M9 | Kiểm role trong controller thay cho policy | Với ít request, kết quả vẫn là 403 | `NonAdmin_61RequestsInOneMinute_All403No429` |
+| M10 | Thiếu claim `tv` thì bỏ qua so version | `LockedAt` vẫn chặn khi còn khóa | `TokenWithoutVersion_AfterLockThenUnlock_Returns401` |
+| M11 | Bỏ kiểm `LockedAt` khi xác thực | API khóa cũng tăng version nên token cũ vẫn bị chặn | `LockedAtSetBySqlOnly_Returns401` (chỉ đặt `LockedAt`, giữ nguyên version) |
+| M12 | Bỏ `EnsureActiveAsync` ở method host | Long Polling xác thực lại mỗi request; `JoinRoom` cũng có kiểm riêng | `Host_LockedAfterJoin_StartEndNextRejected` qua **WebSocket**, vào phòng **trước** khi khóa, kiểm riêng từng method |
+| M13 | Bỏ policy `HubAccess` | `JoinRoom` vẫn từ chối sau khi đã kết nối | `Connect_LockedOrStaleVersion_IsRejected`: chính `StartAsync` phải lỗi 401 |
+| M14 | Bỏ kiểm khóa ở `SubmitAnswer` | `JoinRoom` chặn nếu vào **sau** khi khóa | `Player_LockedAfterJoin_SubmitRejected_GuestStillAccepted`: vào phòng **trước** khi khóa |
+| M15 | Kiểm trạng thái phòng trước khi lấy khóa | Chạy tuần tự thì vẫn đúng | `DeleteRoom_BecomesInProgressWhileWaiting_Returns409`: transaction khác giữ khóa phòng và đổi sang `InProgress`; chờ đến khi lệnh xóa thực sự bị chặn (kiểm bằng `pg_blocking_pids`) rồi mới commit |
+
+Test bản **không** mutation của M3/M6 không dùng barrier: khi có khóa, hai transaction không thể cùng tới barrier. Các test này chạy nhiều vòng đồng thời rồi kiểm bất biến và không có lỗi `40P01`.
+
+M8 không có tình trạng này: hai admin và hai user đích tách biệt nên cả hai cùng tới được barrier.
+
+## Migration và triển khai production
+
+**Thứ tự bắt buộc: migration trước, deploy backend sau.** Làm ngược lại thì truy vấn kiểm tài khoản và đăng nhập sẽ lỗi vì thiếu cột, và mọi request có JWT hợp lệ trả 500. Backend cũ vẫn chạy được trên schema mới vì các cột mới có giá trị mặc định hoặc cho phép NULL.
+
+1. Xuất SQL, lưu **ngoài repo** như 005:
+   `dotnet ef migrations script 20261121094752_AddPracticeMode AddAdmin --idempotent`
+   → `D:\IT_Code\Quiz_Battle\sql\006-AddAdmin.sql`; ghi kích thước và SHA-256.
+2. Kiểm file: chỉ có **một** `DROP`, là `DROP CONSTRAINT "CK_CoinTransactions_ReasonShape"`. `ADD CONSTRAINT` cùng tên phải là lệnh thay đổi schema kế tiếp và nằm trong cùng cặp `START TRANSACTION`/`COMMIT`. Không có `DELETE FROM` hay `TRUNCATE`. Chữ `ON DELETE` của FK không tính là lệnh xóa.
+3. Chạy file **hai lần** trên DB tạm đang ở `AddPracticeMode` và có dữ liệu mẫu, dùng `ON_ERROR_STOP=1`. Cả hai lần phải thoát mã 0, dữ liệu cũ không đổi, CHECK mới chặn dữ liệu sai và RLS đã bật.
+4. Người dùng tự chạy trên Supabase (Session pooler, cổng 5432), rồi kiểm:
+   ```sql
+   SELECT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY 1 DESC LIMIT 1;
+   SELECT relname, relrowsecurity FROM pg_class WHERE relname IN ('AdminActions', 'XpAdjustments');
+   ```
+5. Merge và deploy backend, frontend.
+6. Người dùng tự cấp admin đầu tiên. Thay email trước khi chạy; kết quả phải có **đúng một dòng**, nếu không thì `ROLLBACK`:
+   ```sql
+   BEGIN;
+   UPDATE "Users" SET "Role" = 'admin' WHERE "Email" = lower('EMAIL_CUA_BAN')
+   RETURNING "Id", "Email", "Role";
+   COMMIT;
+   ```
+   Không cần đăng nhập lại, chỉ cần tải lại trang. Thu quyền: đổi `'admin'` thành `'user'`.
+7. Mở khóa khẩn cấp khi không còn admin nào dùng được (không giảm `TokenVersion`):
+   `UPDATE "Users" SET "LockedAt" = NULL WHERE "Email" = lower('EMAIL_CUA_BAN');`
+   Cách này không ghi nhật ký, chỉ dùng khi không còn cách nào khác.
+
+Không chỉnh `CoinBalance` hay `TotalXp` bằng SQL vì sẽ phá bất biến.
+
+**Quay lại bản backend cũ**: giữ schema mới, không chạy `Down`. Bản cũ **không** kiểm khóa tài khoản, nên tài khoản đang bị khóa sẽ dùng lại được.

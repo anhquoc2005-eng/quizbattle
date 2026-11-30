@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using QuizBattle.Application.Auth;
+using QuizBattle.Domain.Enums;
 
 namespace QuizBattle.Api.Extensions;
 
@@ -14,6 +16,14 @@ public static class AccountAccessItems
 
     /// <summary>UserRole đọc từ DB; chỉ có khi token được chấp nhận.</summary>
     public const string RoleKey = "account.role";
+
+    /// <summary>Tên authorization policy của /api/admin.</summary>
+    public const string AdminPolicy = "Admin";
+
+    /// <summary>Đã đăng nhập (không thì 401) và role trong DB là admin (không thì 403). Không đọc claim nào.</summary>
+    public static void ConfigureAdminPolicy(AuthorizationPolicyBuilder policy) => policy
+        .RequireAuthenticatedUser()
+        .RequireAssertion(context => context.Resource is HttpContext httpContext && httpContext.Items[RoleKey] is UserRole.Admin);
 
     public static async Task OnTokenValidatedAsync(TokenValidatedContext context)
     {

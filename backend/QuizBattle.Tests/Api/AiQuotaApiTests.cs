@@ -14,6 +14,10 @@ public sealed class AiQuotaApiTests
     public void CodeFor_GenerateQuestionsPolicy_ReturnsAiRateLimit() =>
         Assert.Equal("AI_RATE_LIMIT", RateLimitRejection.CodeFor("generate-questions"));
 
+    [Fact]
+    public void CodeFor_AdminPolicy_ReturnsAdminRateLimit() =>
+        Assert.Equal("ADMIN_RATE_LIMIT", RateLimitRejection.CodeFor("admin"));
+
     [Theory]
     [InlineData("auth")]
     [InlineData("join-room")]

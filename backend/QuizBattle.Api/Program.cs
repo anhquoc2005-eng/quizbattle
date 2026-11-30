@@ -91,7 +91,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             OnTokenValidated = AccountAccessItems.OnTokenValidatedAsync,
         };
     });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+    options.AddPolicy(AccountAccessItems.AdminPolicy, AccountAccessItems.ConfigureAdminPolicy));
 
 // AddFilter<T>() là extension method của HubOptions - gọi trên AddSignalR(options => ...) để áp dụng
 // cho mọi Hub, hoặc trên AddHubOptions<THub>(options => ...) để chỉ áp dụng cho 1 Hub cụ thể như ở đây
@@ -126,6 +127,12 @@ builder.Services.AddRateLimiter(options =>
             partitionKey: httpContext.User.GetUserId().ToString(),
             factory: _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
 
+    // Quản trị: theo admin, 60 request/phút. Policy "Admin" chạy trước (UseAuthorization) nên người thường nhận 403, không bị tính lượt.
+    options.AddPolicy(RateLimitRejection.AdminPolicy, httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.User.GetUserId().ToString(),
+            factory: _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
+
     // Endpoint ẩn danh (người chơi vào phòng, không có JWT) - chỉ chặn được theo IP. 60/phút vì cả lớp học thường
     // chung một Wi-Fi (cùng IP); số người mỗi phòng đã bị giới hạn bởi Room.MAX_PLAYERS.
     options.AddPolicy(JoinRoomRateLimiterPolicy, httpContext =>
@@ -144,7 +151,7 @@ builder.Services.AddRateLimiter(options =>
             Type = "https://tools.ietf.org/html/rfc9110#section-15.5.20",
         };
 
-        // Policy sinh câu hỏi AI (AI_RATE_LIMIT) và ôn tập (PRACTICE_RATE_LIMIT) có "code"; auth/join-room giữ nguyên, không code.
+        // Policy sinh câu hỏi AI (AI_RATE_LIMIT), ôn tập (PRACTICE_RATE_LIMIT) và quản trị (ADMIN_RATE_LIMIT) có "code"; auth/join-room giữ nguyên, không code.
         if (RateLimitRejection.CodeFor(context.HttpContext) is { } code)
         {
             problem.Extensions["code"] = code;

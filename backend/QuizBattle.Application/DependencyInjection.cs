@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using QuizBattle.Application.Admin;
 using QuizBattle.Application.AiQuota;
 using QuizBattle.Application.Auth;
 using QuizBattle.Application.Avatars;
@@ -28,6 +29,7 @@ public static class DependencyInjection
         services.AddScoped<IAiQuotaService, AiQuotaService>();
         services.AddScoped<IPracticeService, PracticeService>();
         services.AddScoped<IAvatarService, AvatarService>();
+        services.AddScoped<IAdminService, AdminService>();
         return services;
     }
 }

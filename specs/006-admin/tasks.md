@@ -40,16 +40,22 @@
     - **M1**: đỏ `OldToken_AfterLockThenUnlock`, `TokenVersionChangedOnly`, `TokenWithoutVersion_AfterLockThenUnlock` và 2 trường hợp unit test.
     - **M10**: chỉ đỏ `TokenWithoutVersion_AfterLockThenUnlock`. `TokenWithoutVersion_LockedUser` vẫn xanh vì bị `LockedAt` che, đúng như dự đoán.
     - **M11**: đỏ `LockedAtSetBySqlOnly` và 1 trường hợp unit test.
-- [ ] T014 **Checkpoint**: commit `feat: khóa tài khoản có hiệu lực ngay bằng TokenVersion`, push, CI xanh.
+- [x] T014 **Checkpoint**: commit `feat: khóa tài khoản có hiệu lực ngay bằng TokenVersion`, push, CI xanh.
+  - CI xanh trên `5f0fa2a`; 700/700 test xanh, 0 bỏ qua (chạy trên máy).
 
 ## Đợt 3: Policy admin, rate limit và nhật ký chỉ đọc
 
-- [ ] T015 Thêm policy `Admin` đọc role từ `HttpContext.Items`. `AdminController` gắn policy và rate limit ở cấp lớp, không kiểm role trong controller/service. Giữ `UseAuthorization` trước `UseRateLimiter`. (QĐ1, QĐ5)
-- [ ] T016 Thêm rate limit `admin` (60/phút theo `sub`) và mã `ADMIN_RATE_LIMIT` trong `RateLimitRejection`; cập nhật test của `RateLimitRejection` nếu đã có. (QĐ5, C10)
-- [ ] T017 Thêm `IAdminService`, `IAdminRepository`, `PagedResult<T>` và `GET /api/admin/actions` (projection kèm tên admin, `AsNoTracking`, mới nhất trước). (QĐ4, QĐ5)
-- [ ] T018 Thêm `role` vào `UserDto` cho đăng nhập, đăng ký và `/me`. (QĐ6, C11)
-- [ ] T019 Thêm `ApiFactory.CreateAdminClientAsync` và test `Http/AdminAccessHttpTests.cs`: `Actions_Anonymous401_User403_Admin200`; `SameToken_RoleGrantedThenRevokedBySql_Returns200Then403`; `NonAdmin_61RequestsInOneMinute_All403No429`; `Admin_61stRequest_Returns429AdminRateLimit`; `Actions_InvalidPage_Returns400InvalidPage` (gồm giá trị làm tràn `int`); `Actions_AreNewestFirstAndPaged`; `LoginRegisterMe_ReturnRoleFromDatabase`. (QĐ1, QĐ4, QĐ5, QĐ6)
-- [ ] T020 Chạy mutation **M2** (thêm claim role **và** đọc từ claim) và **M9**. (QĐ1, QĐ5)
+- [x] T015 Thêm policy `Admin` đọc role từ `HttpContext.Items`. `AdminController` gắn policy và rate limit ở cấp lớp, không kiểm role trong controller/service. Giữ `UseAuthorization` trước `UseRateLimiter`. (QĐ1, QĐ5)
+- [x] T016 Thêm rate limit `admin` (60/phút theo `sub`) và mã `ADMIN_RATE_LIMIT` trong `RateLimitRejection`; cập nhật test của `RateLimitRejection` nếu đã có. (QĐ5, C10)
+- [x] T017 Thêm `IAdminService`, `IAdminRepository`, `PagedResult<T>` và `GET /api/admin/actions` (projection kèm tên admin, `AsNoTracking`, mới nhất trước). (QĐ4, QĐ5)
+- [x] T018 Thêm `role` vào `UserDto` cho đăng nhập, đăng ký và `/me`. Role lấy từ DB tại thời điểm trả về, không lấy từ token: đăng nhập/đăng ký đọc lại bằng `GetAccessAsync` ngay trước khi trả, `/me` đọc user từ DB ngay trước khi trả. (QĐ6, C11)
+- [x] T019 Thêm `ApiFactory.CreateAdminClientAsync` và test `Http/AdminAccessHttpTests.cs`: `Actions_Anonymous401_User403_Admin200`; `SameToken_RoleGrantedThenRevokedBySql_Returns200Then403`; `TokenIssuedToAdmin_RoleRevokedBySql_Returns403`; `LockedAdmin_Returns401`; `NonAdmin_61RequestsInOneMinute_All403No429` (nối tiếp nhanh) và `NonAdmin_61ConcurrentRequests_All403No429`, không dùng `Task.Delay` và có kiểm tổng thời gian dưới 1 phút; `Admin_61stRequest_Returns429AdminRateLimit_AndEachAdminHasOwnWindow`; `Actions_InvalidPage_Returns400InvalidPage` (gồm giá trị làm tràn `int`); `Actions_AreNewestFirstAndPaged`; `LoginRegisterMe_ReturnRoleFromDatabase`; `Login_RoleChangedWhileVerifyingPassword_ReturnsCurrentRole`. (QĐ1, QĐ4, QĐ5, QĐ6)
+- [x] T020 Chạy mutation **M2** (thêm claim role **và** đọc từ claim) và **M9**. (QĐ1, QĐ5)
+  - Kết quả (mỗi lần chạy 11 test `AdminAccess*`; gốc và sau khi khôi phục đều 11/11 xanh, mã băm file khớp):
+    - **M2**: đỏ `SameToken_RoleGranted…` (dừng ở bước cấp quyền: cần 200, nhận 403) và `TokenIssuedToAdmin_RoleRevoked…` (cần 403, nhận 200). Chỉ test thứ hai chứng minh được phần thu quyền.
+    - **M9a** (kiểm role trong controller): cả hai test 61 request đỏ, đều là 60 lần 403 và 1 lần 429.
+    - **M9b** (thêm; rate limiter chạy trước authorization): hai test trên đỏ như M9a; ẩn danh và admin bị khóa nhận 500 thay vì 401.
+    - **Role cũ** (thêm; không đọc lại trước khi trả về): chỉ đỏ `Login_RoleChangedWhileVerifyingPassword…`.
 - [ ] T021 **Checkpoint**: commit `feat: policy quản trị đọc quyền từ database và API nhật ký`, push, CI xanh.
 
 ## Đợt 4: Danh sách user, khóa và mở khóa
@@ -130,6 +136,10 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 - [ ] T063 Kiểm tay ở 375px và desktop, gồm cả dùng bàn phím. Chạy `lint.mjs` và `inspect.mjs` của skill giao diện nếu có trên máy và sửa hết FAIL; nếu không chạy được thì báo rõ. **Checkpoint cuối**: rà bảng đối chiếu, commit `feat: trang quản trị`, push, CI xanh. **Không merge** cho tới khi người dùng xác nhận đã chạy migration production. (QĐ6, QĐ7)
 
 ---
+
+## Việc treo
+
+- [ ] **Xem lại ở đợt 8**: `OnTokenValidated` truyền `HttpContext.RequestAborted` vào `GetAccessAsync`. Client hủy request đúng lúc truy vấn đang chạy có thể làm ném `OperationCanceledException`, rồi bị `GlobalExceptionHandler` ghi log như lỗi 500. Không ảnh hưởng người dùng (họ đã rời đi), nhưng làm nhiễu log và cảnh báo lỗi. Khi xem lại: tái hiện trước, rồi chọn cách xử lý không che lỗi DB thật.
 
 ## Phụ thuộc
 

@@ -137,7 +137,7 @@ public sealed class AuthServiceTests
             Task.FromResult(_users.SingleOrDefault(u => u.Id == id));
 
         public Task<AccountAccess?> GetAccessAsync(Guid id, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
+            Task.FromResult(_users.Where(u => u.Id == id).Select(u => new AccountAccess(u.LockedAt, u.TokenVersion, u.Role)).SingleOrDefault());
 
         public Task AddAsync(User user, CancellationToken cancellationToken)
         {

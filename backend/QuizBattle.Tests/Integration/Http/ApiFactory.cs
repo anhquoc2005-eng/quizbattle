@@ -10,6 +10,7 @@ using QuizBattle.Application.Auth;
 using QuizBattle.Application.Common;
 using QuizBattle.Application.Questions;
 using QuizBattle.Domain.Entities;
+using QuizBattle.Domain.Enums;
 
 namespace QuizBattle.Tests.Integration.Http;
 
@@ -85,7 +86,12 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     }
 
     /// <summary>Tạo user thẳng vào DB tạm rồi lấy JWT từ ITokenService thật (không qua /register vì rate limit "auth").</summary>
-    public async Task<(Guid UserId, HttpClient Client)> CreateUserClientAsync(DatabaseFixture fixture)
+    public Task<(Guid UserId, HttpClient Client)> CreateUserClientAsync(DatabaseFixture fixture) => CreateClientAsync(fixture, UserRole.User);
+
+    /// <summary>Như <see cref="CreateUserClientAsync"/> nhưng tài khoản có quyền admin ngay từ đầu.</summary>
+    public Task<(Guid UserId, HttpClient Client)> CreateAdminClientAsync(DatabaseFixture fixture) => CreateClientAsync(fixture, UserRole.Admin);
+
+    private async Task<(Guid UserId, HttpClient Client)> CreateClientAsync(DatabaseFixture fixture, UserRole role)
     {
         var user = new User
         {
@@ -94,6 +100,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             PasswordHash = "not-a-real-hash",
             DisplayName = "Tester",
             CreatedAt = DateTimeOffset.UtcNow,
+            Role = role,
         };
         await using (var db = fixture.CreateContext())
         {

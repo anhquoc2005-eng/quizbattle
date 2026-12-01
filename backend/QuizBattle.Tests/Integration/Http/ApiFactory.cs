@@ -6,11 +6,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using QuizBattle.Api.BackgroundServices;
+using QuizBattle.Application.Admin;
 using QuizBattle.Application.Auth;
 using QuizBattle.Application.Common;
 using QuizBattle.Application.Questions;
 using QuizBattle.Domain.Entities;
 using QuizBattle.Domain.Enums;
+using QuizBattle.Infrastructure.Persistence;
 
 namespace QuizBattle.Tests.Integration.Http;
 
@@ -85,17 +87,36 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         });
     }
 
+    /// <summary>
+    /// Host thứ hai chạy cùng DB và cùng khóa JWT, nhưng AdminRepository được bật cờ/hook internal. Tự giải phóng theo factory này.
+    /// </summary>
+    internal WebApplicationFactory<Program> WithAdminRepository(Action<AdminRepository> configure) =>
+        WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IAdminRepository>();
+            services.AddScoped<IAdminRepository>(provider =>
+            {
+                var repository = new AdminRepository(provider.GetRequiredService<AppDbContext>());
+                configure(repository);
+                return repository;
+            });
+        }));
+
     /// <summary>Tạo user thẳng vào DB tạm rồi lấy JWT từ ITokenService thật (không qua /register vì rate limit "auth").</summary>
     public Task<(Guid UserId, HttpClient Client)> CreateUserClientAsync(DatabaseFixture fixture) => CreateClientAsync(fixture, UserRole.User);
 
-    /// <summary>Như <see cref="CreateUserClientAsync"/> nhưng tài khoản có quyền admin ngay từ đầu.</summary>
-    public Task<(Guid UserId, HttpClient Client)> CreateAdminClientAsync(DatabaseFixture fixture) => CreateClientAsync(fixture, UserRole.Admin);
+    /// <summary>
+    /// Như <see cref="CreateUserClientAsync"/> nhưng tài khoản có quyền admin ngay từ đầu. idPrefix: xem <see cref="MatchTestData.UserAsync"/>.
+    /// </summary>
+    public Task<(Guid UserId, HttpClient Client)> CreateAdminClientAsync(DatabaseFixture fixture, string? idPrefix = null) =>
+        CreateClientAsync(fixture, UserRole.Admin, idPrefix);
 
-    private async Task<(Guid UserId, HttpClient Client)> CreateClientAsync(DatabaseFixture fixture, UserRole role)
+    private async Task<(Guid UserId, HttpClient Client)> CreateClientAsync(DatabaseFixture fixture, UserRole role, string? idPrefix = null)
     {
+        var hex = Guid.NewGuid().ToString("N");
         var user = new User
         {
-            Id = Guid.NewGuid(),
+            Id = Guid.Parse(idPrefix is null ? hex : idPrefix + hex[8..]),
             Email = $"{Guid.NewGuid():N}@test.local",
             PasswordHash = "not-a-real-hash",
             DisplayName = "Tester",

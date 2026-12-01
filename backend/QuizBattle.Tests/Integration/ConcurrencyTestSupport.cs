@@ -48,7 +48,7 @@ public static class ConcurrencyTestSupport
 }
 
 /// <summary>
-/// Một transaction của test giữ khóa các dòng Users, để các thao tác cần thử chắc chắn đã chạy tới câu khóa rồi mới được
+/// Một transaction của test giữ khóa các dòng Users (hoặc dòng của bảng khác), để các thao tác cần thử chắc chắn đã chạy tới câu khóa rồi mới được
 /// đi tiếp. Nhờ đó thứ tự xảy ra do test quyết định, không phụ thuộc may rủi về thời gian.
 /// </summary>
 public sealed class UserRowHolder : IAsyncDisposable
@@ -62,7 +62,14 @@ public sealed class UserRowHolder : IAsyncDisposable
     private UserRowHolder(NpgsqlConnection connection, NpgsqlConnection observer, NpgsqlTransaction transaction) =>
         (_connection, _observer, _transaction) = (connection, observer, transaction);
 
-    public static async Task<UserRowHolder> LockAsync(DatabaseFixture fixture, params Guid[] userIds)
+    public static Task<UserRowHolder> LockAsync(DatabaseFixture fixture, params Guid[] userIds) =>
+        LockRowsAsync(fixture, "Users", "FOR UPDATE", userIds);
+
+    /// <summary>
+    /// Giữ dòng của bảng bất kỳ. lockMode "FOR SHARE" chặn bên sửa/xóa dòng nhưng vẫn cho FOR SHARE và KEY SHARE (của FK) đi qua.
+    /// table và lockMode được ghép thẳng vào SQL nên chỉ truyền hằng số.
+    /// </summary>
+    public static async Task<UserRowHolder> LockRowsAsync(DatabaseFixture fixture, string table, string lockMode, params Guid[] ids)
     {
         var connection = new NpgsqlConnection(fixture.ConnectionString);
         await connection.OpenAsync();
@@ -71,8 +78,8 @@ public sealed class UserRowHolder : IAsyncDisposable
         var holder = new UserRowHolder(connection, observer, await connection.BeginTransactionAsync());
 
         await using var command = new NpgsqlCommand(
-            "SELECT \"Id\" FROM \"Users\" WHERE \"Id\" = ANY(@ids) ORDER BY \"Id\" FOR UPDATE", connection, holder._transaction);
-        command.Parameters.AddWithValue("ids", userIds);
+            $"SELECT \"Id\" FROM \"{table}\" WHERE \"Id\" = ANY(@ids) ORDER BY \"Id\" {lockMode}", connection, holder._transaction);
+        command.Parameters.AddWithValue("ids", ids);
         await using var reader = await command.ExecuteReaderAsync();
         var locked = 0;
         while (await reader.ReadAsync())
@@ -80,7 +87,7 @@ public sealed class UserRowHolder : IAsyncDisposable
             locked++;
         }
 
-        Assert.Equal(userIds.Length, locked);
+        Assert.Equal(ids.Length, locked);
         return holder;
     }
 

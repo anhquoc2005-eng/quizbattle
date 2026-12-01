@@ -108,6 +108,32 @@ public sealed class AdminService(IAdminRepository adminRepository, TimeProvider 
         return new XpAdjustmentResult(updated.TotalXp, LevelCalculator.FromXp(updated.TotalXp));
     }
 
+    public async Task<AdminRoomDto> GetRoomAsync(string code, CancellationToken cancellationToken) =>
+        await adminRepository.FindRoomAsync(code.ToUpperInvariant(), cancellationToken)
+        ?? throw new NotFoundException("Không tìm thấy phòng.", "room_not_found");
+
+    public async Task<AdminRoomDeletion> DeleteRoomAsync(
+        AdminActor actor, string code, Guid? requestId, CancellationToken cancellationToken)
+    {
+        var validRequestId = RequireRequestId(requestId);
+
+        var deleted = await adminRepository.DeleteRoomAsync(actor, code.ToUpperInvariant(), validRequestId, room =>
+            room.Status == RoomStatus.InProgress
+                ? throw new ConflictException("Không thể xóa phòng đang diễn ra trận đấu.", "room_live")
+                : new AdminAction
+                {
+                    Id = Guid.NewGuid(),
+                    RequestId = validRequestId,
+                    AdminUserId = actor.UserId,
+                    Action = AdminActionType.DeleteRoom,
+                    TargetRoomId = room.Id,
+                    TargetRoomCode = room.Code,
+                    CreatedAt = timeProvider.GetUtcNow(),
+                }, cancellationToken);
+
+        return new AdminRoomDeletion(deleted.Code, deleted.Status == RoomStatus.Lobby);
+    }
+
     public Task<PagedResult<AdminActionDto>> GetActionsAsync(int page, int pageSize, CancellationToken cancellationToken)
     {
         ValidatePaging(page, pageSize);

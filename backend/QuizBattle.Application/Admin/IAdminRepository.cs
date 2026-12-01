@@ -20,6 +20,16 @@ public interface IAdminRepository
     Task<User> ExecuteOnUserAsync(
         AdminActor actor, Guid targetUserId, Guid requestId, Func<User, AdminUserChange> work, CancellationToken cancellationToken);
 
+    Task<AdminRoomDto?> FindRoomAsync(string code, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Xóa phòng trong MỘT transaction: khóa phòng, rồi admin và mọi tài khoản liên quan theo thứ tự Id → kiểm lại quyền admin
+    /// (403 admin_revoked) → kiểm RequestId (409 duplicate_request) → tìm phòng (404 room_not_found) → gọi work để kiểm
+    /// nghiệp vụ và tạo nhật ký → xóa phòng, lưu nhật ký. work ném lỗi thì không xóa gì. Trả phòng ở trạng thái trước khi xóa.
+    /// </summary>
+    Task<Room> DeleteRoomAsync(
+        AdminActor actor, string code, Guid requestId, Func<Room, AdminAction> work, CancellationToken cancellationToken);
+
     /// <summary>Nhật ký mới nhất trước (trùng thời điểm thì theo Id để phân trang ổn định), kèm tên admin thực hiện.</summary>
     Task<PagedResult<AdminActionDto>> GetActionsAsync(int page, int pageSize, CancellationToken cancellationToken);
 }

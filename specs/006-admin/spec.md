@@ -81,6 +81,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - Hai admin khóa lẫn nhau cùng lúc: đúng một bên 204, bên kia 403 `admin_revoked`, không deadlock.
 - Admin bị thu quyền, bị khóa hoặc đổi version trong lúc request đang chờ khóa dòng: 403 `admin_revoked`, không đổi dữ liệu, không có nhật ký.
 - Admin thao tác đúng lúc trận có cả admin và user đích kết thúc: không deadlock.
+- Admin xóa phòng đúng lúc có người nộp ôn tập trên phòng đó (kể cả chủ phòng tự ôn), hoặc lúc phòng khác có chung người chơi đang chốt thưởng: không deadlock, không 500, bất biến XP/Xu đúng.
 - Phòng chuyển sang `InProgress` trong lúc lệnh xóa đang chờ khóa: lệnh xóa phải thấy trạng thái mới và trả 409.
 - Gửi lại lệnh khóa hoặc xóa phòng đã thành công với cùng RequestId: `duplicate_request`, không phải `already_locked` hay 404.
 - Hai admin gửi trùng RequestId cho hai user khác nhau: đúng một request thành công; request kia 409, không phải 500.
@@ -109,13 +110,13 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 **Thao tác ghi**
 - **FR-011**: Mọi thao tác ghi bắt buộc có `requestId` khác rỗng. Trùng → 409 `duplicate_request`, được ưu tiên hơn lỗi 404 và lỗi trạng thái, nhưng đứng sau `admin_revoked`. Yêu cầu thất bại không chiếm RequestId.
 - **FR-012**: Khóa, chỉnh Xu hoặc chỉnh XP của chính mình → 409 `cannot_target_self`.
-- **FR-013**: Xóa phòng khóa dòng `Rooms` trước rồi mới kiểm trạng thái. `InProgress` → 409 `room_live`.
+- **FR-013**: Xóa phòng khóa dòng `Rooms` trước rồi mới kiểm trạng thái. `InProgress` → 409 `room_live`. Trước khi xóa phải khóa mọi tài khoản liên quan (admin, người có thưởng, người có lượt ôn của phòng) bằng một câu theo `Id`; danh sách đọc sau khi đã khóa phòng.
 - **FR-014**: Chỉnh Xu/XP: `delta` nguyên, khác 0, `|delta| ≤ 10000`; ghi chú 3–200 ký tự sau khi cắt khoảng trắng hai đầu và không chứa ký tự NUL (Postgres không lưu được).
 - **FR-015**: Chỉnh Xu tạo một `CoinTransactions` với `Reason = AdminAdjustment`. Kết quả âm → 409 `insufficient_balance`.
 - **FR-016**: Chỉnh XP tạo một `XpAdjustments`. Kết quả âm → 409 `insufficient_xp`.
 - **FR-017**: Bất biến: `TotalXp = SUM(MatchRewards.Xp) + SUM(PracticeAnswers.XpAwarded) + SUM(XpAdjustments.Delta)`; `CoinBalance = SUM(CoinTransactions.Amount)`.
 - **FR-018**: Mỗi thao tác ghi thành công tạo đúng một `AdminActions` trong cùng transaction. Không có API sửa hoặc xóa nhật ký.
-- **FR-024**: Trong mọi transaction ghi, sau khi lấy khóa phải kiểm lại dòng admin: `Role = admin`, `LockedAt IS NULL`, `TokenVersion` bằng version của token. Không đạt → 403 `admin_revoked`, rollback, không ghi nhật ký. Thao tác lên user đọc dòng admin từ câu `FOR UPDATE`; xóa phòng đọc bằng `FOR SHARE` sau khi khóa `Room`.
+- **FR-024**: Trong mọi transaction ghi, sau khi lấy khóa phải kiểm lại dòng admin: `Role = admin`, `LockedAt IS NULL`, `TokenVersion` bằng version của token. Không đạt → 403 `admin_revoked`, rollback, không ghi nhật ký. Thao tác lên user đọc dòng admin từ câu `FOR UPDATE`; xóa phòng đọc dòng admin từ câu `FOR SHARE` khóa mọi tài khoản liên quan, chạy sau khi khóa `Room`.
 
 **Đọc**
 - **FR-019**: Thống kê gồm: tổng số user; số phòng theo 4 trạng thái; số trận `Finished` hôm nay và 7 ngày; lượt AI `global` hôm nay; XP ôn tập hôm nay. Ngày theo `VietnamDay`.
@@ -138,7 +139,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - **SC-003**: Bất biến Xu và XP đúng sau mọi thao tác admin, kể cả khi chạy đồng thời.
 - **SC-004**: Không thao tác thất bại nào để lại nhật ký; không thao tác thành công nào thiếu nhật ký.
 - **SC-005**: Cùng một RequestId chỉ đổi dữ liệu tối đa một lần.
-- **SC-006**: Mỗi mutation M1–M20 làm đỏ đúng test nêu trong `plan.md`; khôi phục code thì test xanh lại.
+- **SC-006**: Mỗi mutation M1–M24 làm đỏ đúng test nêu trong `plan.md`; khôi phục code thì test xanh lại.
 
 ## Ảnh hưởng khi XP giảm
 - `LevelCalculator` là hàm thuần theo tổng XP nên tự trả cấp thấp hơn; không cần sửa công thức.
@@ -160,7 +161,13 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - RequestId chỉ chặn gửi lại trong cùng một lần mở hộp thoại. Đóng rồi mở lại sẽ sinh RequestId mới, nên admin cần xem nhật ký trước khi thử lại.
 - Không xóa được bằng SQL một tài khoản đã từng thực hiện thao tác admin (FK `RESTRICT`).
 - Người vào phòng đúng lúc phòng bị xóa có thể lỡ thông báo; thao tác kế tiếp của họ sẽ báo lỗi.
-- Xóa phòng đúng lúc có người nộp bài ôn tập của phòng đó có thể gây deadlock. Postgres hủy một bên và rollback trọn vẹn, bên đó nhận 500. Luồng xóa phòng hiện tại của chủ phòng cũng có rủi ro này.
+- **Chủ phòng xóa phòng có thể gây deadlock hoặc 500** (có từ trước tính năng này, chưa sửa). Luồng admin không bị hai lỗi dưới đây. Đây là ưu tiên số 1 sau khi merge: gọi lại `LockRoomForDeletionAsync` trong luồng chủ phòng (`tasks.md`, mục Việc sau Admin). Nguyên nhân ở `plan.md`, mục Xóa phòng.
+  - Deadlock `40P01` khi chồng với nộp ôn tập trên phòng đó, hoặc với chốt thưởng của phòng khác có chung người chơi. Postgres hủy một bên và rollback bên đó. Request HTTP bị hủy nhận 500; lệnh trên hub bị hủy thì client nhận `Error/unknown`.
+  - `23503` → 500 cho bên nộp ôn tập nếu người ôn không có thưởng của phòng đó, ví dụ chủ phòng tự ôn mà không chơi.
+- **Bắt đầu lượt ôn đúng lúc phòng bị xóa** (bởi admin hoặc chủ phòng) có thể gặp `23503` → 500: code đọc phòng rồi mới `INSERT` mà không khóa phòng. Kết luận này từ đọc code, chưa tái hiện.
+- **Nộp lại một câu đã chấm sau khi phòng bị xóa** trả 404 `not_found`, không phát lại kết quả cũ, vì câu hỏi được kiểm trước bước phát lại.
+- **Tổng kết lượt ôn sau khi phòng bị xóa** có thể hiện `answeredCount = 0` nhưng `correctCount > 0`: số câu đã làm chỉ đếm câu hỏi còn tồn tại, còn số câu đúng và XP tính theo các đáp án còn lưu. XP không bị mất.
+- **Nộp đáp án trận đúng lúc phòng bị xóa** có thể nhận `Error/unknown` thay vì `not_found`: `SingleAsync` không thấy phòng sau khi chờ khóa nên ném lỗi. Phòng `InProgress` không xóa được, nên chỉ xảy ra khi đáp án đến muộn, lúc trận đã kết thúc. Kết luận này từ đọc code, chưa tái hiện.
 
 ## Ngoài phạm vi
 API cấp quyền, xóa tài khoản, danh sách phòng, biểu đồ, xuất file, lọc nhật ký, khóa có thời hạn, lý do khóa, hoàn tác tự động.

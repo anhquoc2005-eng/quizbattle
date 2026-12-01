@@ -19,5 +19,11 @@ public interface IAdminService
     /// <summary>Cộng hoặc trừ XP kèm ghi chú, cùng luật với Xu. Cấp độ có thể giảm.</summary>
     Task<XpAdjustmentResult> AdjustXpAsync(AdminActor actor, Guid targetUserId, AdminAdjustmentRequest request, CancellationToken cancellationToken);
 
+    /// <summary>Tra đúng một mã phòng, không phân biệt hoa thường.</summary>
+    Task<AdminRoomDto> GetRoomAsync(string code, CancellationToken cancellationToken);
+
+    /// <summary>Xóa phòng ở mọi trạng thái trừ InProgress (409 room_live). XP, Xu và nhật ký được giữ nguyên.</summary>
+    Task<AdminRoomDeletion> DeleteRoomAsync(AdminActor actor, string code, Guid? requestId, CancellationToken cancellationToken);
+
     Task<PagedResult<AdminActionDto>> GetActionsAsync(int page, int pageSize, CancellationToken cancellationToken);
 }

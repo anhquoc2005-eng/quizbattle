@@ -25,6 +25,23 @@ public sealed class GameBroadcaster(IHubContext<GameHub> hub, IServiceScopeFacto
             : hub.Clients.Group(code).SendAsync(GameHubEvents.GAME_ENDED, outcome.GameEnded);
 
     /// <summary>
+    /// Báo phòng chờ đã bị admin xóa, chỉ gọi sau khi đã commit. Dùng lại Error của JoinRoom vì client đã biết xử lý
+    /// JoinRoom/not_found. Phòng đã xóa rồi nên lỗi gửi chỉ ghi log, không biến lệnh xóa thành thất bại.
+    /// </summary>
+    public async Task RoomDeletedAsync(string code)
+    {
+        try
+        {
+            await hub.Clients.Group(code).SendAsync(
+                GameHubEvents.ERROR, new GameErrorDto(nameof(GameHub.JoinRoom), "not_found", "Phòng đã bị quản trị viên xóa."));
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Không gửi được thông báo phòng {RoomCode} đã bị xóa.", code);
+        }
+    }
+
+    /// <summary>
     /// Việc phụ sau SubmitAnswer: người cuối vừa trả lời thì kết thúc câu ngay, không chờ vòng 1 giây của
     /// timer. Câu trả lời đã được lưu và ack đã có, nên mọi lỗi ở đây chỉ log - timer sẽ làm bù ở vòng sau.
     /// </summary>

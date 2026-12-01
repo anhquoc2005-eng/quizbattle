@@ -1,5 +1,6 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using QuizBattle.Application.Admin;
 using QuizBattle.Application.Auth;
@@ -16,10 +17,12 @@ public sealed class AdminRepository(AppDbContext db) : IAdminRepository
 
     // CHỈ DÀNH CHO TEST (internal, qua InternalsVisibleTo), mặc định không làm gì; mã production không bao giờ đặt.
     // UseRowLocks = false bỏ FOR UPDATE; LockAdminRow = false chỉ khóa dòng đích; BeforeWrite chạy ngay trước SaveChanges,
-    // BeforeCommit chạy sau SaveChanges và trước khi commit.
+    // BeforeCommit chạy sau SaveChanges và trước khi commit. LockAffectedUsers = false: xóa phòng chỉ khóa dòng admin (M21).
     internal bool UseRowLocks { get; set; } = true;
 
     internal bool LockAdminRow { get; set; } = true;
+
+    internal bool LockAffectedUsers { get; set; } = true;
 
     internal Func<Task>? BeforeWrite { get; set; }
 
@@ -62,11 +65,7 @@ public sealed class AdminRepository(AppDbContext db) : IAdminRepository
         var users = await LoadUsersAsync(actor.UserId, targetUserId, cancellationToken);
         EnsureStillAdmin(users.SingleOrDefault(u => u.Id == actor.UserId), actor.TokenVersion);
 
-        // Kiểm trước 404 và nghiệp vụ: gửi lại một lệnh đã thành công phải ra duplicate_request, không phải already_locked.
-        if (await db.AdminActions.AnyAsync(a => a.RequestId == requestId, cancellationToken))
-        {
-            throw DuplicateRequest();
-        }
+        await EnsureNewRequestAsync(requestId, cancellationToken);
 
         var target = users.SingleOrDefault(u => u.Id == targetUserId)
             ?? throw new NotFoundException("Không tìm thấy tài khoản.", "user_not_found");
@@ -82,28 +81,33 @@ public sealed class AdminRepository(AppDbContext db) : IAdminRepository
             db.XpAdjustments.Add(change.XpAdjustment);
         }
 
-        if (BeforeWrite is { } beforeWrite)
-        {
-            await beforeWrite();
-        }
-
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken); // tài khoản, nhật ký và dòng sổ cái cùng một transaction
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_AdminActions_RequestId" })
-        {
-            // Hai admin khác nhau, hai đích khác nhau, cùng RequestId: không chung khóa dòng nào nên chỉ unique index chặn được.
-            throw DuplicateRequest();
-        }
-
-        if (BeforeCommit is { } beforeCommit)
-        {
-            await beforeCommit();
-        }
-
-        await transaction.CommitAsync(cancellationToken);
+        await SaveAndCommitAsync(transaction, cancellationToken);
         return target;
+    }
+
+    public Task<AdminRoomDto?> FindRoomAsync(string code, CancellationToken cancellationToken) =>
+        db.Rooms.AsNoTracking()
+            .Where(r => r.Code == code)
+            .Select(r => new AdminRoomDto(
+                r.Code, r.Topic, r.Status.ToString(), r.HostUser!.DisplayName, r.Players.Count, r.CreatedAt))
+            .SingleOrDefaultAsync(cancellationToken);
+
+    public async Task<Room> DeleteRoomAsync(
+        AdminActor actor, string code, Guid requestId, Func<Room, AdminAction> work, CancellationToken cancellationToken)
+    {
+        // READ COMMITTED tường minh: mỗi câu sau khi hết chờ khóa phải thấy dữ liệu vừa commit (danh sách khóa, RequestId).
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+
+        var (lockedRoom, users) = await db.LockRoomForDeletionAsync(code, actor.UserId, cancellationToken, LockAffectedUsers);
+        EnsureStillAdmin(users.SingleOrDefault(u => u.Id == actor.UserId), actor.TokenVersion);
+        await EnsureNewRequestAsync(requestId, cancellationToken);
+
+        var room = lockedRoom ?? throw new NotFoundException("Không tìm thấy phòng.", "room_not_found");
+        db.AdminActions.Add(work(room)); // ném exception -> rollback khi transaction Dispose, không xóa gì
+        await db.Rooms.Where(r => r.Id == room.Id).ExecuteDeleteAsync(cancellationToken);
+
+        await SaveAndCommitAsync(transaction, cancellationToken);
+        return room;
     }
 
     public async Task<PagedResult<AdminActionDto>> GetActionsAsync(int page, int pageSize, CancellationToken cancellationToken)
@@ -168,6 +172,44 @@ public sealed class AdminRepository(AppDbContext db) : IAdminRepository
         {
             throw new ForbiddenException("Quyền quản trị của bạn không còn hiệu lực.", "admin_revoked");
         }
+    }
+
+    /// <summary>
+    /// Kiểm trước 404 và nghiệp vụ: gửi lại một lệnh đã thành công phải ra duplicate_request, không phải already_locked hay
+    /// room_not_found.
+    /// </summary>
+    private async Task EnsureNewRequestAsync(Guid requestId, CancellationToken cancellationToken)
+    {
+        if (await db.AdminActions.AnyAsync(a => a.RequestId == requestId, cancellationToken))
+        {
+            throw DuplicateRequest();
+        }
+    }
+
+    /// <summary>Lưu thay đổi, nhật ký và dòng sổ cái (nếu có) trong cùng transaction rồi commit.</summary>
+    private async Task SaveAndCommitAsync(IDbContextTransaction transaction, CancellationToken cancellationToken)
+    {
+        if (BeforeWrite is { } beforeWrite)
+        {
+            await beforeWrite();
+        }
+
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_AdminActions_RequestId" })
+        {
+            // Hai admin khác nhau, hai đích khác nhau, cùng RequestId: không chung khóa dòng nào nên chỉ unique index chặn được.
+            throw DuplicateRequest();
+        }
+
+        if (BeforeCommit is { } beforeCommit)
+        {
+            await beforeCommit();
+        }
+
+        await transaction.CommitAsync(cancellationToken);
     }
 
     private static ConflictException DuplicateRequest() => new("Yêu cầu này đã được ghi nhận.", "duplicate_request");

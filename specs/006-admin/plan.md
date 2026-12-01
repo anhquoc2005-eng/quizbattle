@@ -21,7 +21,7 @@ Thêm 3 cột vào `Users`, 1 cột vào `CoinTransactions`, 2 bảng (`AdminAct
 | Controller/Hub → Service → Repository | `AdminController` → `IAdminService` → `IAdminRepository`. `OnTokenValidated` và hub gọi `IAccountAccessService`, không đụng `DbContext` |
 | Không trả Entity | DTO riêng cho từng request/response |
 | Khóa `Users` theo `Id` | Một câu `ORDER BY "Id" FOR UPDATE` cho admin và user đích |
-| `Room` trước `Users` | Xóa phòng khóa `Rooms` trước, rồi mới lấy `FOR SHARE` trên dòng admin |
+| `Room` trước `Users` | Xóa phòng khóa `Rooms` trước, rồi lấy `FOR SHARE` trên admin và mọi tài khoản liên quan bằng một câu theo `Id` |
 | Sự kiện SignalR cố định | Dùng lại `Error` |
 | Thư viện mới phải được đồng ý | `SignalR.Client` chỉ ở test, đã được duyệt (C5); ghi vào dòng Test trong `CLAUDE.md` |
 | Thiết kế true-black-flat | Dùng token, class và `ConfirmDialog` sẵn có |
@@ -170,7 +170,7 @@ Mọi thao tác ghi còn có 400 `invalid_request_id`, 403 `admin_revoked` và 4
 - `PagedResult<T>`: `items`, `page`, `pageSize`, `totalCount`.
 
 **Quy ước**
-- `requestId`, `delta`, `note` khai báo nullable và kiểm trong service, để trường bị thiếu vẫn có `code`. JSON sai kiểu (ví dụ `delta: 1.5`) vẫn là lỗi 400 mặc định của ASP.NET, không có `code`.
+- `requestId`, `delta`, `note` khai báo nullable và kiểm trong service, để trường bị thiếu vẫn có `code`. JSON sai kiểu (ví dụ `delta: 1.5`) hoặc `requestId` trên query không phải uuid vẫn là lỗi 400 mặc định của ASP.NET, không có `code`.
 - Tìm kiếm: `ILIKE` trên `Email` hoặc `DisplayName`, escape `\`, `%`, `_`. Sắp theo `CreatedAt DESC, Id`. Chưa thêm index trigram: chỉ xem lại khi số user đủ lớn để tìm kiếm chậm.
 - Phân trang: giới hạn `page` để `(page - 1) * pageSize` không tràn `int`; vượt giới hạn → `invalid_page`.
 - **Rate limit**: cửa sổ cố định, 60 request/phút theo `sub`. Đủ cho thao tác tay (mỗi lần mở trang mất vài request) và vẫn chặn được script chạy hàng loạt.
@@ -213,7 +213,7 @@ Một câu khóa cả hai theo `Id` giữ đúng thứ tự mà `CLAUDE.md:60` y
 **Cộng số**: cộng bằng `long` rồi mới kiểm. Kết quả âm → `insufficient_*`; vượt `int.MaxValue` → 409 `amount_overflow`, không để số bị tràn.
 
 ### Thứ tự khóa dòng của mọi luồng chạm `Users`
-"KEY SHARE" là khóa do FK tự lấy khi INSERT. Nó xung đột với `FOR UPDATE` nhưng không xung đột với `UPDATE` cột không phải khóa.
+"KEY SHARE" là khóa do FK tự lấy khi INSERT, và cả khi một dòng bị sửa lần hai trong cùng transaction (xem mục Xóa phòng). Nó xung đột với `FOR UPDATE` và với `DELETE`, nhưng không xung đột với `FOR SHARE` hay với `UPDATE` cột không phải khóa. Unique index **một phần** không được tính là khóa cho FK, nên đổi `PracticeSessions.RoomId` không xung đột với KEY SHARE.
 
 | Luồng | Khóa theo thứ tự |
 |---|---|
@@ -226,39 +226,76 @@ Một câu khóa cả hai theo `Id` giữ đúng thứ tự mà `CLAUDE.md:60` y
 | Vào phòng (`JoinPlayerAsync`) | 1 dòng `Rooms` `FOR UPDATE` → INSERT `Players` (KEY SHARE 1 dòng `Users`). Vào lại chỉ UPDATE `Players` |
 | Nộp đáp án trong trận | 1 dòng `Rooms` `FOR SHARE`; chỉ đọc thường `Users`, không khóa |
 | Tạo phòng; bắt đầu lượt ôn tập | Không khóa tường minh. INSERT lấy KEY SHARE 1 dòng `Users` (lượt ôn tập thêm `Rooms`) |
-| Đăng ký; xác thực; chủ phòng xóa phòng | INSERT dòng mới; chỉ đọc; xóa `Rooms` không khóa `Users` |
+| Đăng ký; xác thực | INSERT dòng mới; chỉ đọc |
+| **Admin xóa phòng** (`AdminRepository.DeleteRoomAsync`, qua `LockRoomForDeletionAsync`) | 1 dòng `Rooms` `FOR UPDATE` → đọc danh sách Id → `Users` {admin, người có `MatchRewards`, người có `PracticeSessions` của phòng}, một câu `ORDER BY "Id" FOR SHARE` → `DELETE Rooms`: CASCADE và SET NULL, KEY SHARE `Users` của dòng thưởng (đã giữ) → INSERT `AdminActions` (KEY SHARE dòng admin, đã giữ) |
+| Chủ phòng xóa phòng (`RoomRepository.DeleteDeletableAsync`) | `DELETE Rooms` → CASCADE và SET NULL → KEY SHARE `Users` của từng dòng thưởng, **không theo thứ tự `Id`** và **sau khi** đã xóa `Questions`. Chưa khóa trước nên **có thể deadlock** (xem Hạn chế đã biết) |
 
 **Cặp có thể deadlock** (cần ít nhất hai luồng giữ một dòng rồi chờ dòng khác):
 - **Chốt thưởng × chỉnh Xu/XP, khi trận có cả admin và đích** là cặp nguy hiểm nhất, vì cả hai đều khóa nhiều dòng `Users`. Chốt thưởng **có** khóa theo `Id`, thao tác admin cũng vậy và không chờ `Rooms`, nên không tạo vòng chờ. Nếu chỉ khóa đích (M6) mà admin.Id < đích.Id thì có vòng chờ: thao tác admin giữ đích, chờ dòng admin ở FK; chốt thưởng giữ dòng admin, chờ đích. Chốt thưởng khóa ngược `Id` (M20) cũng gây deadlock.
 - **Admin × admin** và **hai phòng có chung người chơi cùng chốt thưởng**: an toàn nhờ cùng thứ tự `Id`.
 - **Mua đồ hoặc ôn tập × luồng khóa nhiều dòng**: an toàn vì mỗi luồng này chỉ giữ 1 dòng `Users`, sau đó không chờ thêm dòng nào mà luồng kia giữ.
 - **Vào phòng × chốt thưởng**: cùng một phòng thì xếp hàng ở `Rooms`; khác phòng thì vào phòng chỉ chờ 1 dòng `Users` và không ai chờ `Rooms` mà nó giữ.
-- Rủi ro còn lại đã ghi trong `spec.md`: nộp bài ôn tập × xóa phòng, qua `Questions`/`PracticeSessions` chứ không qua `Users`.
+- **Xóa phòng × các luồng khác**: xem bảng ở mục Xóa phòng.
 
 ### Xóa phòng
 ```
 BEGIN (READ COMMITTED)
+ LockRoomForDeletionAsync:
  1. SELECT * FROM "Rooms" WHERE "Code" = @code FOR UPDATE
- 2. SELECT * FROM "Users" WHERE "Id" = @admin FOR SHARE, rồi kiểm lại như trên → 403 admin_revoked
- 3. RequestId đã có → 409 duplicate_request          -- kể cả khi bước 1 không thấy phòng
- 4. Không có phòng → 404
- 5. Status = InProgress → 409 room_live
- 6. DELETE phòng; thêm AdminAction (TargetRoomId, TargetRoomCode)
- 7. SaveChanges; COMMIT                              -- bắt 23505 như trên
+ 2. ids = {admin} ∪ MatchRewards."UserId" ∪ PracticeSessions."UserId" của phòng   -- đọc SAU bước 1; không có phòng thì chỉ {admin}
+ 3. SELECT * FROM "Users" WHERE "Id" = ANY(@ids) ORDER BY "Id" FOR SHARE
+ 4. Kiểm lại dòng admin như trên → 403 admin_revoked
+ 5. RequestId đã có → 409 duplicate_request          -- kể cả khi bước 1 không thấy phòng
+ 6. Không có phòng → 404
+ 7. Status = InProgress → 409 room_live
+ 8. DELETE phòng; thêm AdminAction (TargetRoomId, TargetRoomCode)
+ 9. SaveChanges; COMMIT                              -- bắt 23505 như trên
 Sau commit, nếu trạng thái trước khi xóa là Lobby → RoomDeletedAsync(code)
 ```
 
-- Bước 3 đứng trước bước 4 vì lần gửi lại luôn thấy phòng đã mất.
-- `JoinPlayer`, `StartGame` và timer cũng khóa dòng phòng bằng `FOR UPDATE`, nên trạng thái đọc sau khi có khóa là trạng thái mới nhất. Bên chờ sau khi phòng bị xóa sẽ nhận 404.
-- `ExecuteDeleteAsync` chạy ngay trong transaction đang mở. 
-- `FOR SHARE` đủ để chặn mọi thay đổi trên dòng admin (khóa, thu quyền, đổi version) cho tới khi commit. Xóa phòng không ghi vào dòng này nên không cần `FOR UPDATE`, và cũng không nâng cấp khóa. Thứ tự vẫn là `Room` → `Users`, chỉ chạm một dòng `Users`, và lấy khóa này **trước** khi xóa.
+- Bước 5 đứng trước bước 6 vì lần gửi lại luôn thấy phòng đã mất.
+- `JoinPlayer`, `StartGame` và timer cũng khóa dòng phòng bằng `FOR UPDATE`, nên trạng thái đọc sau khi có khóa là trạng thái mới nhất. Ai xếp hàng ở khóa `FOR UPDATE` này tới khi phòng bị xóa thì nhận 404.
+- `ExecuteDeleteAsync` chạy ngay trong transaction đang mở.
+- Bước 1–3 nằm trong hàm dùng chung `LockRoomForDeletionAsync`. Task sửa luồng chủ phòng sẽ gọi lại hàm này. Hàm báo lỗi nếu chưa mở transaction, vì khi đó khóa bị nhả ngay sau mỗi câu. Entity trả về không được theo dõi nên luôn là bản mới nhất, không cần `EnsureNotTracked`.
+- **Danh sách Id phải đọc sau khi khóa phòng.** Thêm thưởng hay lượt ôn cho phòng đều cần KEY SHARE trên dòng phòng, nên sau bước 1 danh sách không thể tăng. Nếu đọc trước, một lượt ôn vừa commit trong lúc chờ khóa phòng sẽ bị sót (M24).
+
+**Vì sao phải khóa cả tài khoản của người khác**
+
+Quy tắc của Postgres: khi một dòng bị `UPDATE`, FK nào không đổi giá trị thì được bỏ qua, **trừ khi** phiên bản cũ của dòng do chính transaction này tạo ra. Vì vậy, dòng bị `UPDATE` **lần hai trong cùng transaction** sẽ bị kiểm lại **mọi** FK (khác NULL), kể cả FK không đổi. Mỗi lần kiểm lấy KEY SHARE trên dòng được trỏ tới.
+
+Các bảng bị `UPDATE` từ hai lần trở lên trên cùng một dòng khi xóa phòng: **hiện chỉ có `MatchRewards`**.
+1. `Rooms` → CASCADE `Players` → SET NULL `MatchRewards.PlayerId`.
+2. `Rooms` → SET NULL `MatchRewards.RoomId`. Lúc này FK `UserId` bị kiểm lại nên Postgres lấy KEY SHARE trên `Users`.
+
+Hai lần sửa này chỉ xảy ra khi `PlayerId` khác NULL, như dữ liệu thật. Dữ liệu mẫu thiếu `PlayerId` sẽ che mất deadlock.
+
+Nếu chỉ khóa dòng admin (thiết kế cũ, M21), có hai vòng chờ. Cả hai đã được tái hiện trên Postgres 16:
+- **Nộp ôn tập**: bên nộp giữ `Users` của mình và chờ `Questions` (FK của `PracticeAnswers`). Bên xóa đã xóa `Questions` và chờ `Users`.
+- **Chốt thưởng phòng khác có chung người chơi**: bên chốt khóa `Users` theo `Id` tăng dần, còn bên xóa giữ một dòng `Id` lớn (admin, hoặc dòng thưởng đầu tiên) rồi chờ dòng `Id` nhỏ. Vòng chờ này có thể xảy ra ngay cả khi admin không chơi trận nào.
+
+Người ôn **không có thưởng** (chủ phòng tự ôn mà không chơi) không nằm trong vòng chờ, nhưng câu hỏi bị xóa giữa lúc đọc và lúc `INSERT` nên gặp `23503` → 500. Vì vậy danh sách khóa phải có cả người có `PracticeSessions` (M22). Với cách khóa hiện tại, người đang nộp hoàn tất trước, hoặc chờ ở `Users` rồi nhận 404.
+
+**Vì sao `FOR SHARE`, không phải `FOR UPDATE`.** `FOR SHARE` đủ để chặn mọi thay đổi trên dòng admin (khóa, thu quyền, đổi version) cho tới khi commit, và đủ để xung đột với `FOR UPDATE` của ôn tập, chốt thưởng. Bắt đầu lượt ôn có thể giữ KEY SHARE trên `Users` rồi chờ `Rooms`; nếu lệnh xóa dùng `FOR UPDATE` thì tạo vòng chờ mới. Xóa phòng không ghi vào `Users` nên không nâng cấp khóa.
+
+**Xóa phòng × từng luồng** (T046b chạy thật (a) khi khác phòng, (b), (d) và (e); mỗi ca 40 vòng, đủ hai thứ tự)
+
+| Cặp | Cách hai bên gặp nhau | Kết luận |
+|---|---|---|
+| (a) Chốt thưởng **cùng** phòng | Cả hai khóa `Rooms` `FOR UPDATE` trước | Xếp hàng ở `Rooms`. Chốt xong phòng thành `Finished` rồi xóa được; xóa trước thì nhận `room_live`. Chỉ phân tích, không có test đồng thời riêng |
+| (a) Chốt thưởng phòng **khác**, admin có hoặc không là người chơi | Không chung `Rooms`, chung `Users` | Cả hai khóa `Users` bằng một câu theo `Id`, nên không có vòng chờ. Lúc xóa, mọi dòng `Users` mà FK cần đã được giữ. Khóa kiểu cũ thì **deadlock** |
+| (b) Vào phòng | Cả hai khóa `Rooms` trước; vào phòng chỉ cần KEY SHARE 1 dòng `Users` | Xếp hàng ở `Rooms`, bên vào sau nhận 404. KEY SHARE không xung đột với `FOR SHARE` |
+| (c) Nộp đáp án trong trận | Nộp lấy `Rooms` `FOR SHARE`, không khóa `Users` | Xếp hàng ở `Rooms`, không deadlock. Phòng bị xóa trong lúc chờ thì `SingleAsync` ném lỗi (xem Hạn chế đã biết). Chỉ phân tích, không có test đồng thời riêng |
+| (d) Chủ phòng xóa cùng phòng | `DELETE` của chủ phòng cũng phải khóa dòng `Rooms` | Bên sau xếp hàng ở `Rooms` rồi nhận 404. Chủ phòng lấy KEY SHARE, tương thích với `FOR SHARE` của admin |
+| (e) Nộp ôn tập trên phòng đó | Nộp: `Users` `FOR UPDATE` → KEY SHARE `PracticeSessions`, `Questions`. Xóa: `Users` `FOR SHARE` → `Questions` → `PracticeAnswers.QuestionId` và `PracticeSessions.RoomId` về NULL | Xếp hàng ở `Users`, không deadlock và không có `23503`. `UPDATE RoomId` **không** xung đột với KEY SHARE (unique index một phần). Khóa kiểu cũ thì **deadlock**, hoặc `23503` nếu người ôn không có thưởng |
+
+**Khi thêm FK mới.** `AdminRoomDeletionForeignKeyTests` đọc `pg_constraint` và so mọi FK trỏ tới `Rooms`, `Players`, `Questions`, `Answers` với danh sách cố định. Nó cũng kiểm rằng chỉ `MatchRewards` bị sửa hai lần, và `MatchRewards` chỉ trỏ tới `Players`, `Rooms`, `Users`. Khi test đỏ, phải xem lại danh sách khóa trước khi sửa danh sách trong test.
 
 **FK khi xóa phòng (đã đối chiếu với các file Configuration)**
 
 | Bảng | Khi xóa phòng | Ảnh hưởng bất biến |
 |---|---|---|
 | `Questions`, `Players`, `Answers` | CASCADE | Không phải nguồn XP/Xu |
-| `MatchRewards` (`RoomId`, `PlayerId`) | SET NULL | Dòng và `Xp` còn nguyên |
+| `MatchRewards` (`PlayerId`, rồi `RoomId`) | SET NULL, hai lần sửa trên cùng dòng | Dòng và `Xp` còn nguyên |
 | `CoinTransactions.RoomId` | SET NULL | Dòng và `Amount` còn nguyên |
 | `PracticeSessions.RoomId` | SET NULL | Không chứa XP |
 | `PracticeAnswers.QuestionId` | SET NULL | Dòng và `XpAwarded` còn nguyên |
@@ -278,6 +315,7 @@ backend/
     Admin/IAdminService.cs, AdminService.cs, IAdminRepository.cs, DTO
   QuizBattle.Infrastructure/Persistence/
     AdminRepository.cs                    # cờ/hook internal chỉ test dùng
+    RoomDeletionLock.cs                   # LockRoomForDeletionAsync, dùng chung cho mọi luồng xóa phòng
     Configurations/AdminAction*, XpAdjustment*; Migrations/…AddAdmin
   QuizBattle.Api/
     Controllers/AdminController.cs; Extensions/AccountAccessItems.cs
@@ -311,7 +349,7 @@ Test DB cần `QUIZBATTLE_TEST_DB`. Biến này không có trong `.env`, nên gh
 
 ### Mutation
 Mỗi mutation: test xanh → áp mutation → test nêu tên phải **đỏ đúng lý do** → khôi phục → test xanh. Ghi kết quả vào `tasks.md`.
-- **Cờ/hook `internal`** cho M3 và M6 (mẫu `ShopPurchaseSensitivityTests`): `UseRowLocks`, `LockAdminRow`, `BeforeWrite`. Test thường của M4 dùng hook `BeforeCommit`.
+- **Cờ/hook `internal`** cho M3, M6 và ca đối chứng của M21 (mẫu `ShopPurchaseSensitivityTests`): `UseRowLocks`, `LockAdminRow`, `LockAffectedUsers`, `BeforeWrite`. Test thường của M4 dùng hook `BeforeCommit`.
 - **Sửa code tạm rồi khôi phục** cho các mutation còn lại. Không thêm cờ tắt kiểm tra bảo mật vào code production. Không commit mutation; kiểm `git diff` sạch sau khi khôi phục.
 
 | M | Mutation | Lớp có thể che lỗi | Test phải đỏ |
@@ -336,6 +374,10 @@ Mỗi mutation: test xanh → áp mutation → test nêu tên phải **đỏ đ�
 | M18 | Cộng bằng `int` | Với số dư nhỏ thì không tràn; khi tràn, số âm vẫn bị từ chối nhưng sai mã (`insufficient_*`) | `Overflow_Returns409WithoutChange` kiểm đúng `amount_overflow` |
 | M19 | Kiểm trần bằng `Math.Abs` | Chỉ `int.MinValue` mới tràn khi đổi dấu | `InvalidDelta_Returns400` có `int.MinValue` |
 | M20 | Chốt thưởng khóa `Users` theo `Id` giảm dần | Cần đúng thời điểm mới deadlock | `AdjustVsMatchSettlementContainingAdminAndTarget_NoDeadlockAndKeepsInvariant` |
+| M21 | Xóa phòng chỉ khóa dòng admin | Dữ liệu mẫu thiếu `PlayerId` thì không có lần sửa thứ hai; cần đúng thời điểm mới deadlock | `DeleteVsPracticeSubmit_PlayerWithReward`, `DeleteVsSettlementOfAnotherRoomWithSharedPlayers` (`40P01`). Hai test `*_AdminRowOnlyLock_Deadlocks` chứng minh tự động, đủ hai thứ tự |
+| M22 | Bỏ người có `PracticeSessions` khỏi danh sách khóa | Người ôn có thưởng vẫn được khóa nhờ `MatchRewards` | `DeleteVsPracticeSubmit_HostWithoutReward` (`23503` → 500) |
+| M23 | Luôn gửi sự kiện khi xóa phòng | Người trong phòng `Lobby` vẫn nhận đúng | `DeleteDraftOrFinished_DoesNotBroadcast` (gửi sự kiện mốc, không chờ theo thời gian) |
+| M24 | Đọc danh sách khóa trước khi khóa phòng | Danh sách chỉ sai nếu lượt ôn được commit đúng lúc lệnh xóa chờ phòng | `DeleteRoom_SessionCreatedWhileWaitingForRoom_AlsoLocksThatUser` |
 
 **Cách đếm `40P01`**: `DeadlockCounter` nghe `AppDomain.FirstChanceException`. Câu `SELECT … FOR UPDATE` nhiều dòng khóa dần từng dòng, nên `40P01` có thể nổ lúc đọc kết quả (`NpgsqlDataReader.Read`). `DbCommandInterceptor.CommandFailed` không thấy lỗi này, vì vậy bộ đếm cũ ở đợt 4 có thể báo 0 dù có deadlock. Test đối chứng cố tình tạo deadlock để kiểm chính bộ đếm.
 

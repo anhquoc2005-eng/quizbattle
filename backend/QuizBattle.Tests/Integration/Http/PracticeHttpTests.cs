@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using QuizBattle.Domain.Entities;
+using QuizBattle.Tests.TestHelpers;
 
 namespace QuizBattle.Tests.Integration.Http;
 
@@ -422,6 +423,71 @@ public sealed class PracticeHttpTests(DatabaseFixture fixture) : HttpTestBase(fi
         Assert.True(closed.Json.GetProperty("completed").GetBoolean());
         Assert.Equal(5, closed.Json.GetProperty("summary").GetProperty("xpGainedInSession").GetInt32());
         Assert.Equal(5, await _data.TotalXpAsync(me.UserId)); // đóng lượt không đụng XP
+    }
+
+    // ---- Admin xóa phòng giữa lượt ôn: chốt hành vi hiện tại (specs/006-admin, T046c) ----
+
+    [RequiresDatabaseFact]
+    public async Task Submit_AfterAdminDeletedRoom_Returns404ForCurrentAndAlreadyAnsweredQuestion()
+    {
+        var (me, sessionId, answered) = await AnswerOneThenAdminDeletesRoomAsync();
+        var current = me.Room.QuestionIds.First(id => id != answered);
+
+        // Câu đã chấm cũng ra 404, không phát lại kết quả cũ: câu hỏi được kiểm trước bước phát lại.
+        foreach (var questionId in new[] { current, answered })
+        {
+            var problem = await AssertProblemAsync(
+                await me.Client.PostAsJsonAsync($"/api/practice/sessions/{sessionId}/answers", new { questionId, selectedIndex = PracticeTestData.Correct }),
+                HttpStatusCode.NotFound);
+            Assert.Equal("not_found", CodeOf(problem));
+            Assert.Equal("Câu hỏi không còn tồn tại.", problem.GetProperty("title").GetString());
+        }
+
+        await using var db = Fixture.CreateContext();
+        var answer = Assert.Single(db.PracticeAnswers.Where(a => a.SessionId == sessionId).ToList());
+        Assert.Null(answer.QuestionId);
+        Assert.Equal(5, answer.XpAwarded);
+        await XpInvariant.AssertAsync(db, [me.UserId]);
+    }
+
+    [RequiresDatabaseFact]
+    public async Task GetSession_AfterAdminDeletedRoom_IsCompletedWithZeroQuestionsButKeepsSummary()
+    {
+        var (me, sessionId, _) = await AnswerOneThenAdminDeletesRoomAsync();
+
+        for (var i = 0; i < 2; i++) // lần đầu đóng lượt, lần sau đọc lượt đã đóng: kết quả như nhau
+        {
+            var session = await GetSessionAsync(me.Client, sessionId);
+
+            Assert.Equal(HttpStatusCode.OK, session.Response.StatusCode);
+            Assert.True(session.Json.GetProperty("completed").GetBoolean());
+            Assert.Equal(0, session.Json.GetProperty("total").GetInt32());
+            Assert.Equal(JsonValueKind.Null, session.Json.GetProperty("current").ValueKind);
+            Assert.Equal(JsonValueKind.Null, session.Json.GetProperty("lastResult").ValueKind);
+
+            // Hạn chế đã biết: không đếm câu đã mất, nhưng tổng kết vẫn tính theo các dòng đáp án còn lại.
+            Assert.Equal(0, session.Json.GetProperty("answeredCount").GetInt32());
+            Assert.Equal(1, session.Json.GetProperty("summary").GetProperty("correctCount").GetInt32());
+            Assert.Equal(5, session.Json.GetProperty("summary").GetProperty("xpGainedInSession").GetInt32());
+        }
+
+        await using var db = Fixture.CreateContext();
+        await XpInvariant.AssertAsync(db, [me.UserId]);
+        Assert.Equal(5, await _data.TotalXpAsync(me.UserId));
+    }
+
+    private async Task<(Me Me, Guid SessionId, Guid Answered)> AnswerOneThenAdminDeletesRoomAsync()
+    {
+        var me = await SetupAsync(questions: 2);
+        var sessionId = SessionIdOf((await StartAsync(me.Client, me.Room.Room.Code)).Json);
+        var answered = CurrentQuestionOf((await GetSessionAsync(me.Client, sessionId)).Json);
+        await SubmitAsync(me.Client, sessionId, answered, PracticeTestData.Correct);
+        var (_, admin) = await Factory.CreateAdminClientAsync(Fixture);
+
+        var deleted = await admin.DeleteAsync($"/api/admin/rooms/{me.Room.Room.Code}?requestId={Guid.NewGuid()}");
+
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        return (me, sessionId, answered);
     }
 
     // ---- Rate limit ----

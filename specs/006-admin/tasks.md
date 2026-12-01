@@ -2,13 +2,13 @@
 
 **Input**: [spec.md](./spec.md), [plan.md](./plan.md)
 
-**Tổng: 63 task (T001–T063), 10 đợt**, mỗi đợt khoảng 20 phút. Đợt 1–8 là backend, đợt 9–10 là frontend. Mỗi đợt chỉ xong khi build và test xanh, đã push và CI xanh.
+**Tổng: 65 task (T001–T063, thêm T046b và T046c), 10 đợt**, mỗi đợt khoảng 20 phút. Đợt 1–8 là backend, đợt 9–10 là frontend. Mỗi đợt chỉ xong khi build và test xanh, đã push và CI xanh.
 
 **Quy ước**
 - `[P]`: làm song song được (khác file, không phụ thuộc task chưa xong).
 - Test DB cần `QUIZBATTLE_TEST_DB`, ghép từ `POSTGRES_*` trong `.env` (cổng 5433, DB `postgres`); không in giá trị ra log.
 - **Checkpoint chung**: build Release và toàn bộ test backend xanh, **0 test bị bỏ qua**; đợt có sửa frontend thì chạy thêm `npm run build` và `npm test`. Kiểm exit code **trước** khi push, không pipe lệnh build/test qua `tail`/`head`/`Select-Object`. Push xong chờ CI xanh rồi mới sang đợt sau.
-- **Mutation**: xanh → áp mutation → đúng test đỏ, đúng lý do → khôi phục → xanh. Không commit mutation, trừ cờ/hook `internal` của M3, M6 và `BeforeCommit`. Ghi kết quả ngay dưới task.
+- **Mutation**: xanh → áp mutation → đúng test đỏ, đúng lý do → khôi phục → xanh. Không commit mutation, trừ cờ/hook `internal` của M3, M6, ca đối chứng M21 và `BeforeCommit`. Ghi kết quả ngay dưới task.
 - Endpoint mới phải có test 401, 403 và thành công **trong cùng đợt**.
 
 ---
@@ -157,16 +157,49 @@ Tách hai lần push: **4a** (T022 và phần Danh sách của T025), **4b** (ph
     - **M19** (`Math.Abs`): chỉ đỏ `InvalidDelta` (`int.MinValue` trả 500).
     - **M20** (chốt thưởng khóa ngược `Id`): cặp chốt thưởng báo `40P01` ở vòng 2. Test đối chứng đỏ là tác dụng phụ (kịch bản deadlock của nó dựa vào thứ tự `Id` tăng dần).
   - Trên code cuối: backend 784/784, frontend 471/471, 0 bỏ qua (chạy trên máy).
-- [ ] T041 **Checkpoint**: commit `feat: chỉnh Xu và XP có nhật ký, chống gửi trùng`, push, CI xanh.
+- [x] T041 **Checkpoint**: commit `feat: chỉnh Xu và XP có nhật ký, chống gửi trùng`, push, CI xanh.
+  - CI #125 xanh trên `7397f5f` (người dùng xác nhận); 784/784 test xanh, 0 bỏ qua (chạy trên máy).
 
 ## Đợt 7: Tra cứu và xóa phòng
 
-- [ ] T042 `GET /api/admin/rooms/{code}`: chuẩn hóa mã sang chữ hoa, dùng projection, không trả câu hỏi hay đáp án. (QĐ3c, C3)
-- [ ] T043 `DELETE /api/admin/rooms/{code}?requestId=`: khóa `Room` → `SELECT` dòng admin `FOR SHARE` và **kiểm lại** như T023 → kiểm RequestId → 404 → kiểm trạng thái → xóa và ghi nhật ký → commit. Giữ nguyên luồng xóa của chủ phòng. (QĐ1, QĐ3c, QĐ4, C9, Đ1, Đ3)
-- [ ] T044 `GameBroadcaster.RoomDeletedAsync`: chỉ gửi sau khi commit và khi trạng thái trước khi xóa là `Lobby`; dùng `Error` có sẵn; lỗi gửi chỉ ghi log. Unit test trong `GameBroadcasterTests`: `RoomDeleted_SendsJoinRoomNotFoundToRoomGroup`; `RoomDeleted_SendFails_DoesNotThrow`. (QĐ3c)
-- [ ] T045 Test `Http/AdminRoomsHttpTests.cs`: `LookupAndDelete_Anonymous401_User403_AdminSuccess`; `Lookup_UnknownRoom_Returns404`; `Lookup_LowercaseCode_Works`; `Delete_DraftLobbyFinished_Returns204AndWritesAction`; `Delete_InProgress_Returns409RoomLiveWithoutAction`; `Delete_UnknownRoom_Returns404`; `DeleteRoom_SameRequestId_ReturnsDuplicateRequest` (tuần tự và đồng thời); `Delete_MissingOrEmptyRequestId_Returns400`; `DeleteLobby_ConnectedHostAndPlayer_ReceiveJoinRoomNotFound` (WebSocket thật); `DeleteFailed_DoesNotBroadcast`. (QĐ3c, QĐ4, QĐ5)
-- [ ] T046 Test `Integration/AdminRoomDeletionTests.cs`: `DeleteFinishedRoom_WithRewardsAndPractice_KeepsInvariants` (kiểm `XpInvariant` trước và sau; đủ dòng `MatchRewards`, `CoinTransactions`, `PracticeSessions`, `PracticeAnswers`; các FK thành NULL; nhật ký còn mã phòng); `DeleteRoom_BecomesInProgressWhileWaiting_Returns409`; `DeleteRoom_FailsBeforeCommit_KeepsRoomAndNoAction`; `DeleteRoom_AdminRevokedWhileWaiting_Returns403AdminRevoked` (ba trường hợp như T026, thử cả khi đang chờ khóa `Room` và khi đang chờ dòng admin; phòng còn nguyên, không có nhật ký, không gửi sự kiện). (QĐ1, QĐ3c, QĐ4, Đ1)
-- [ ] T047 Chạy mutation **M7** và **M16** (phần xóa phòng), **M15** và **M4** (phần xóa phòng). (QĐ3c, QĐ4, C9)
+**Thay đổi thiết kế trước khi code**: phép thử trên Postgres cho thấy cách khóa ban đầu (chỉ khóa dòng admin) gây deadlock với nộp ôn tập và với chốt thưởng phòng khác. Đã chốt **phương án B**: khóa trước mọi tài khoản liên quan. Nguyên nhân và phân tích từng cặp ở `plan.md`, mục Xóa phòng.
+
+- [x] T042 `GET /api/admin/rooms/{code}`: chuẩn hóa mã sang chữ hoa, dùng projection, không trả câu hỏi hay đáp án. (QĐ3c, C3)
+- [x] T043 `DELETE /api/admin/rooms/{code}?requestId=`: khóa `Room` → đọc danh sách tài khoản liên quan → khóa chúng bằng một câu `ORDER BY "Id" FOR SHARE` và **kiểm lại** dòng admin như T023 → kiểm RequestId → 404 → kiểm trạng thái → xóa và ghi nhật ký → commit. Phần khóa là hàm dùng chung `LockRoomForDeletionAsync` (`RoomDeletionLock.cs`). Giữ nguyên luồng xóa của chủ phòng. (QĐ1, QĐ3c, QĐ4, C9, Đ1, Đ3)
+- [x] T044 `GameBroadcaster.RoomDeletedAsync`: chỉ gửi sau khi commit và khi trạng thái trước khi xóa là `Lobby`; dùng `Error` có sẵn; lỗi gửi chỉ ghi log. Unit test trong `GameBroadcasterTests`: `RoomDeleted_SendsJoinRoomNotFoundToRoomGroup`; `RoomDeleted_SendFails_DoesNotThrow`. (QĐ3c)
+- [x] T045 Test `Http/AdminRoomsHttpTests.cs`: `LookupAndDelete_Anonymous401_User403_AdminSuccess`; `Lookup_UnknownRoom_Returns404`; `Lookup_LowercaseCode_Works`; `Delete_DraftLobbyFinished_Returns204AndWritesAction`; `Delete_InProgress_Returns409RoomLiveWithoutAction`; `Delete_UnknownRoom_Returns404`; `DeleteRoom_SameRequestId_ReturnsDuplicateRequest` (tuần tự) và `DeleteRoom_SameRequestIdConcurrently_OneAppliedOneDuplicateRequest` (đồng thời); `Delete_MissingOrEmptyRequestId_Returns400`; `DeleteLobby_ConnectedHostAndPlayer_ReceiveJoinRoomNotFound` (WebSocket thật); `DeleteDraftOrFinished_DoesNotBroadcast`; `DeleteFailed_DoesNotBroadcast` (bị từ chối, và lỗi ngay trước khi commit). Các test "không gửi" gửi thêm một sự kiện mốc rồi kiểm không có `Error` đến trước, không chờ theo thời gian. (QĐ3c, QĐ4, QĐ5)
+- [x] T046 Test `Integration/AdminRoomDeletionTests.cs`: `DeleteFinishedRoom_WithRewardsAndPractice_KeepsInvariants` (kiểm `XpInvariant` trước và sau; đủ dòng `MatchRewards`, `CoinTransactions`, `PracticeSessions`, `PracticeAnswers`; các FK thành NULL; nhật ký còn mã phòng); `DeleteRoom_BecomesInProgressWhileWaiting_Returns409`; `DeleteRoom_FailsBeforeCommit_KeepsRoomAndNoAction`; `DeleteRoom_AdminRevokedWhileWaiting_Returns403AdminRevoked` (ba trường hợp như T026, thử cả khi đang chờ khóa `Room` và khi đang chờ dòng admin; phòng còn nguyên, không có nhật ký, không gửi sự kiện). Thêm `DeleteRoom_SessionCreatedWhileWaitingForRoom_AlsoLocksThatUser`: danh sách khóa phải đọc sau khi khóa phòng. Dữ liệu mẫu (`MatchTestData.cs`) đi qua chốt thưởng **thật** để `MatchRewards` có `PlayerId`. (QĐ1, QĐ3c, QĐ4, Đ1)
+- [x] T046b Test đồng thời `Integration/AdminRoomDeletionConcurrencyTests.cs` (Postgres thật, qua HTTP; chốt thưởng gọi `GameService` thật) và test catalog `Integration/AdminRoomDeletionForeignKeyTests.cs`. Mỗi ca 40 vòng, chia đều hai thứ tự. Thứ tự bị ép bằng cách giữ một dòng rồi chờ `pg_blocking_pids`, không dùng `Task.Delay`. Mỗi vòng kiểm `40P01`, mã trả về, dữ liệu, rồi bất biến XP ba nguồn và Xu. Chỉ API admin và nộp ôn tập phải có `code`: lỗi 404/409 của luồng chủ phòng xóa và vào phòng vốn không có `code`. (QĐ3c, QĐ3d)
+
+    | Test | Xóa trước | Xóa sau | Số vòng | `40P01` |
+    |---|---|---|---|---|
+    | `DeleteVsPracticeSubmit_PlayerWithReward` | xóa 204, nộp 404 `not_found` | nộp 200, xóa 204 | 40 | 0 |
+    | `DeleteVsPracticeSubmit_HostWithoutReward` | xóa 204, nộp 404 `not_found` | nộp 200, xóa 204 | 40 | 0 |
+    | `DeleteVsSettlementOfAnotherRoomWithSharedPlayers` (admin có và không là người chơi) | cả hai thành công | cả hai thành công | 40 | 0 |
+    | `DeleteVsJoinLobby` (người vào là admin hoặc người khác) | xóa 204, vào 404 | vào 201, xóa 204 | 40 | 0 |
+    | `DeleteVsHostDeletesSameRoom` | admin 204, chủ phòng 404 | chủ phòng 204, admin 404 `room_not_found` | 40 | 0 |
+    | `DeleteRoom_AdminRevokedWhileWaiting…` (T046) | | | 120 (3 cách mất quyền × 2 chỗ chờ × 20) | 0 |
+    | `DeleteRoom_SameRequestIdConcurrently…` (T045) | | | 20 | 0 |
+
+    Đối chứng (chỉ khóa dòng admin, M21): `DeleteVsPracticeSubmit_AdminRowOnlyLock_Deadlocks` và `DeleteVsSettlement_AdminRowOnlyLock_Deadlocks` chạy mỗi thứ tự 1 vòng, và **cả 4 vòng đều đếm được đúng 1** lỗi `40P01`. Với ôn tập, bên nộp nhận 500 ở cả hai thứ tự. Với chốt thưởng, xóa trước thì chốt thưởng bị hủy, xóa sau thì lệnh xóa nhận 500 (bên nào bị hủy là do Postgres chọn, test chỉ yêu cầu đúng một bên). Sau mỗi vòng, bất biến vẫn đúng.
+
+    Test catalog: `ForeignKeysTouchedByRoomDeletion_MatchReviewedList`; `OnlyMatchRewardsIsUpdatedTwice_AndItsOnlyOtherForeignKeyIsUsers`; `NewForeignKeyToRoom_IsDetected` (thêm một FK trong transaction rồi rollback để chứng minh câu đọc catalog phát hiện được). Rộng hơn yêu cầu: kiểm cả FK trỏ tới `Answers` và mọi kiểu `ON DELETE`, vì FK `RESTRICT` mới sẽ làm xóa phòng báo lỗi.
+- [x] T046c Chốt hành vi ôn tập sau khi admin xóa phòng (`Http/PracticeHttpTests.cs`), không sửa code ôn tập và không trường hợp nào ra 500:
+  - `Submit_AfterAdminDeletedRoom_Returns404ForCurrentAndAlreadyAnsweredQuestion`: câu hiện tại và câu **đã chấm** đều nhận 404 `not_found`; đáp án cũ và XP còn nguyên, `QuestionId` là NULL.
+  - `GetSession_AfterAdminDeletedRoom_IsCompletedWithZeroQuestionsButKeepsSummary`: 200, lượt được đóng, `total = 0`, `answeredCount = 0`, `current` và `lastResult` là null; `summary` vẫn có `correctCount = 1` và 5 XP. Gọi lần hai ra kết quả như cũ.
+- [x] T047 Chạy mutation **M7** và **M16** (phần xóa phòng), **M15** và **M4** (phần xóa phòng); thêm **M21–M24**. (QĐ3c, QĐ4, C9)
+  - Kết quả: M16b/c/d chạy 29 test (xóa phòng và khóa user), các mutation khác chạy 32 test của đợt 7. Bản gốc 32/32 xanh. Sau mỗi lần, đúng file bị sửa được khôi phục và mã băm SHA-256 của cả ba file đều khớp.
+    - **M4a** (nhật ký commit trước): `DeleteRoom_FailsBeforeCommit` còn 1 dòng nhật ký, là lý do cần thấy. Năm test đồng thời khác cũng đỏ vì mutation nhả khóa sớm.
+    - **M4b** (nhật ký ghi sau khi đã commit lệnh xóa): `DeleteRoom_FailsBeforeCommit` và `DeleteFailed_DoesNotBroadcast` thấy phòng đã mất. `DeleteRoom_SameRequestIdConcurrently` nhận 404 thay vì 409.
+    - **M7**: đỏ hai test `DeleteRoom_SameRequestId…` (404 thay vì 409).
+    - **M15**: chỉ đỏ `DeleteRoom_BecomesInProgressWhileWaiting` (204 thay vì 409).
+    - **M16a** (bỏ cả bước): chỉ đỏ `DeleteRoom_AdminRevokedWhileWaiting` (204 thay vì 403).
+    - **M16b/c/d** (bỏ riêng `Role`/`LockedAt`/`TokenVersion`): đỏ test trên, đúng ở trường hợp của điều kiện bị bỏ. Hai test `UserAction_AdminRevoked…` của đợt 4 cũng đỏ vì dùng chung hàm.
+    - **M21** (mặc định chỉ khóa dòng admin): cặp ôn tập của người có thưởng và cặp chốt thưởng báo `40P01` ngay vòng 1. `HostWithoutReward` đỏ vì 500, và test danh sách khóa cũng đỏ.
+    - **M22** (bỏ `PracticeSessions`): `HostWithoutReward` nhận 500, log xác nhận `23503` tại `FK_PracticeAnswers_Questions_QuestionId`. Test danh sách khóa cũng đỏ. `PlayerWithReward` **vẫn xanh** vì `MatchRewards` che.
+    - **M23** (luôn gửi sự kiện): chỉ đỏ `DeleteDraftOrFinished_DoesNotBroadcast`.
+    - **M24** (đọc danh sách trước khi khóa phòng): chỉ đỏ `DeleteRoom_SessionCreatedWhileWaitingForRoom`. Các test đồng thời khác **vẫn xanh** vì dữ liệu của chúng có sẵn từ trước khi xóa.
+  - Trên code cuối: backend 815/815, frontend 471/471, 0 bỏ qua (chạy trên máy).
 - [ ] T048 **Checkpoint**: commit `feat: quản trị viên tra cứu và xóa phòng`, push, CI xanh.
 
 ## Đợt 8: Thống kê và SQL production
@@ -207,6 +240,11 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
   - Hoặc chứng minh không đường nào track `User` trước khi khóa.
 - [ ] **Xem lại ở đợt 8**: `OnTokenValidated` truyền `HttpContext.RequestAborted` vào `GetAccessAsync`. Client hủy request đúng lúc truy vấn đang chạy có thể làm ném `OperationCanceledException`, rồi bị `GlobalExceptionHandler` ghi log như lỗi 500. Không ảnh hưởng người dùng (họ đã rời đi), nhưng làm nhiễu log và cảnh báo lỗi. Khi xem lại: tái hiện trước, rồi chọn cách xử lý không che lỗi DB thật.
 
+## Việc sau Admin
+
+- [ ] **Ưu tiên số 1 sau khi merge: sửa luồng chủ phòng xóa phòng** (`RoomRepository.DeleteDeletableAsync`). Luồng này có thể gây `40P01` (chồng với nộp ôn tập, hoặc với chốt thưởng của phòng khác có chung người chơi) và `23503` → 500 cho người ôn không có thưởng. Cách sửa: mở transaction, gọi `LockRoomForDeletionAsync` với `actorUserId` là chủ phòng, kiểm quyền sở hữu và trạng thái **sau khi** khóa, rồi mới xóa. Giữ nguyên mã 404/409. Test: dùng lại các kịch bản của T046b cho luồng chủ phòng, gồm cả ca đối chứng.
+- [ ] Các hạn chế khác quanh việc xóa phòng (bắt đầu lượt ôn, nộp lại câu đã chấm, số liệu tổng kết, `SingleAsync` khi nộp đáp án trận) đã ghi trong `spec.md`, mục Hạn chế đã biết. Chưa lên lịch sửa.
+
 ## Phụ thuộc
 
 `Đợt 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10`
@@ -234,7 +272,9 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 | **3b** | Tìm, phân trang, khóa/mở khóa user | T022–T024 | T025, T026 |
 | **3c** | Chỉ xóa phòng khác `InProgress` (`room_live`) | T042, T043 | T045, T046, M15 |
 | **3c** | FK `SET NULL`, giữ bất biến XP/Xu | T043 | T046 `DeleteFinishedRoom…KeepsInvariants` |
-| **3c** | Báo người trong phòng `Lobby` bằng sự kiện có sẵn | T044, T057 | T044, T045 `DeleteLobby_Connected…`, T058 |
+| **3c** | Xóa phòng không deadlock, không 500 khi chồng với luồng khác; danh sách khóa theo kịp FK mới | T043, T046b | T046 `DeleteRoom_SessionCreatedWhileWaitingForRoom…`; T046b (5 ca, 2 ca đối chứng, 3 test catalog); M21, M22, M24 |
+| **3c** | Hành vi ôn tập sau khi phòng bị xóa | T046c | T046c `Submit_AfterAdminDeletedRoom…`, `GetSession_AfterAdminDeletedRoom…` |
+| **3c** | Báo người trong phòng `Lobby` bằng sự kiện có sẵn, không báo khi xóa `Draft`/`Finished` | T044, T057 | T044, T045 `DeleteLobby_Connected…`, `DeleteDraftOrFinished…`, `DeleteFailed…`, T058, M23 |
 | **3d** | Ghi chú 3–200, `delta` khác 0 và ≤ 10000, không tự chỉnh mình | T037 | T038, M5 |
 | **3d** | Xu: `AdminAdjustment`, CHECK mới, âm → `insufficient_balance` | T001–T003, T037 | T004, T038, T039 |
 | **3d** | XP: `XpAdjustments`, âm → 409 | T001–T003, T037 | T004, T038, T039 |
@@ -298,5 +338,9 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 | M18 | Cộng bằng `int` | T040 | T038 `Overflow_Returns409WithoutChange` |
 | M19 | Kiểm trần bằng `Math.Abs` | T040 | T038 `InvalidDelta_Returns400` |
 | M20 | Chốt thưởng khóa `Users` ngược thứ tự `Id` | T040 | T039 `AdjustVsMatchSettlementContainingAdminAndTarget…` |
+| M21 | Xóa phòng chỉ khóa dòng admin | T047 | T046b `DeleteVsPracticeSubmit_PlayerWithReward`, `DeleteVsSettlementOfAnotherRoom…`; hai test `*_AdminRowOnlyLock_Deadlocks` chứng minh tự động |
+| M22 | Bỏ người có `PracticeSessions` khỏi danh sách khóa | T047 | T046b `DeleteVsPracticeSubmit_HostWithoutReward` |
+| M23 | Luôn gửi sự kiện khi xóa phòng | T047 | T045 `DeleteDraftOrFinished_DoesNotBroadcast` |
+| M24 | Đọc danh sách khóa trước khi khóa phòng | T047 | T046 `DeleteRoom_SessionCreatedWhileWaitingForRoom…` |
 
-Lớp có thể che từng mutation và cách test tránh bị che: xem bảng Mutation trong [plan.md](./plan.md). M3 và M6 dùng cờ `internal`: test độ nhạy **xanh** khi quan sát được lỗi do mutation gây ra. Các mutation khác sửa code tạm: test phải **đỏ**.
+Lớp có thể che từng mutation và cách test tránh bị che: xem bảng Mutation trong [plan.md](./plan.md). M3, M6 và ca đối chứng của M21 dùng cờ `internal`: test độ nhạy **xanh** khi quan sát được lỗi do mutation gây ra. Các mutation khác, và M21 khi đổi giá trị mặc định của cờ, sửa code tạm: test phải **đỏ**.

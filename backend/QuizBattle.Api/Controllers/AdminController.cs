@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using QuizBattle.Api.Extensions;
+using QuizBattle.Api.Hubs;
 using QuizBattle.Application.Admin;
 using QuizBattle.Application.Common;
 
@@ -15,7 +16,7 @@ namespace QuizBattle.Api.Controllers;
 [Authorize(Policy = AccountAccessItems.AdminPolicy)]
 [EnableRateLimiting(RateLimitRejection.AdminPolicy)]
 [Route("api/admin")]
-public sealed class AdminController(IAdminService adminService) : ControllerBase
+public sealed class AdminController(IAdminService adminService, GameBroadcaster broadcaster) : ControllerBase
 {
     [HttpGet("users")]
     [ProducesResponseType<PagedResult<AdminUserDto>>(StatusCodes.Status200OK)]
@@ -61,6 +62,29 @@ public sealed class AdminController(IAdminService adminService) : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<XpAdjustmentResult>> AdjustXp(Guid id, AdminAdjustmentRequest request, CancellationToken cancellationToken) =>
         Ok(await adminService.AdjustXpAsync(GetActor(), id, request, cancellationToken));
+
+    [HttpGet("rooms/{code}")]
+    [ProducesResponseType<AdminRoomDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<AdminRoomDto>> GetRoom(string code, CancellationToken cancellationToken) =>
+        Ok(await adminService.GetRoomAsync(code, cancellationToken));
+
+    // requestId nằm ở query vì DELETE có body không được hỗ trợ ổn định.
+    [HttpDelete("rooms/{code}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DeleteRoom(string code, [FromQuery] Guid? requestId, CancellationToken cancellationToken)
+    {
+        var deletion = await adminService.DeleteRoomAsync(GetActor(), code, requestId, cancellationToken); // đã commit khi trả về
+        if (deletion.WasLobby)
+        {
+            await broadcaster.RoomDeletedAsync(deletion.Code);
+        }
+
+        return NoContent();
+    }
 
     [HttpGet("actions")]
     [ProducesResponseType<PagedResult<AdminActionDto>>(StatusCodes.Status200OK)]

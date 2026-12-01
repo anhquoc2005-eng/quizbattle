@@ -1,5 +1,7 @@
 import { Route, Routes } from 'react-router'
+import { AdminRoute } from './components/AdminRoute'
 import { ProtectedRoute } from './components/ProtectedRoute'
+import { AdminPage } from './pages/AdminPage/AdminPage'
 import { DashboardPage } from './pages/DashboardPage/DashboardPage'
 import { HomePage } from './pages/HomePage/HomePage'
 import { JoinPage } from './pages/JoinPage/JoinPage'
@@ -26,6 +28,16 @@ export function App() {
       <Route path="/ranking" element={<XpRankingPage />} />
       {/* Công khai: xem danh mục không cần đăng nhập; hành động mua yêu cầu đăng nhập ngay trong trang. */}
       <Route path="/shop" element={<ShopPage />} />
+      <Route
+        path="/admin"
+        element={
+          <ProtectedRoute>
+            <AdminRoute>
+              <AdminPage />
+            </AdminRoute>
+          </ProtectedRoute>
+        }
+      />
       <Route
         path="/profile"
         element={

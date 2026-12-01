@@ -2,7 +2,7 @@
 
 **Input**: [spec.md](./spec.md), [plan.md](./plan.md)
 
-**Tổng: 65 task (T001–T063, thêm T046b và T046c), 10 đợt**, mỗi đợt khoảng 20 phút. Đợt 1–8 là backend, đợt 9–10 là frontend. Mỗi đợt chỉ xong khi build và test xanh, đã push và CI xanh.
+**Tổng: 66 task (T001–T063, thêm T046b, T046c và T061b), 10 đợt**, mỗi đợt khoảng 20 phút. Đợt 1–8 là backend, đợt 9–10 là frontend. Mỗi đợt chỉ xong khi build và test xanh, đã push và CI xanh.
 
 **Quy ước**
 - `[P]`: làm song song được (khác file, không phụ thuộc task chưa xong).
@@ -246,11 +246,11 @@ Tách hai lần push: **4a** (T022 và phần Danh sách của T025), **4b** (ph
 - [x] T058 Test Vitest: `sessionErrors.test.ts` (chỉ `JoinRoom/not_found` được coi là phòng bị xóa); `LoginPage` với `ACCOUNT_LOCKED`; `PlayPage` và `RoomLivePage` khi phòng bị xóa; `GameConnectionProvider`: host lỗi kết nối → gọi `getMe()`, 401 → phiên bị xóa, lỗi mạng → vẫn thử lại, người chơi → không gọi `getMe()`; `AdminRoute` với user thường, admin và phiên cũ thiếu `role`. (QĐ2, QĐ3c, QĐ6)
   - Test dùng kết nối SignalR giả (`realtime/fakeHubConnection.ts`). Riêng `hostAccountSession.test.tsx` dùng `AuthProvider`, `ProtectedRoute` và API client thật, chỉ giả lập `fetch` và SignalR, để kiểm phiên thật sự bị xóa hoặc được giữ. `gameActionErrors.test.tsx` kiểm cả ba màn gọi `invoke`. Một ca của `gameScreen.test.ts` (`not_found` → `joinError`) đổi thành `roomDeleted` theo T057.
   - Mutation **M34–M47** (mỗi lần chạy 148 test): mutation nào cũng đỏ ở test mong đợi. Sau mỗi lần, đúng file bị sửa được khôi phục và mã băm của cả 10 file đều khớp.
-    - **M36**: lần đầu test chỉ đỏ ở bước kiểm `getMe()`, **chưa chứng minh được** phần promise không ai xử lý. Lý do: `vi.fn()` tự gắn `.then` vào promise nó trả về, nên Node coi promise đã được xử lý. Đã cho kết nối giả trả promise riêng, kiểm phần này trước và chạy lại bản gốc (148/148 xanh). Lần hai test đỏ đúng chỗ, và Vitest cũng báo "Unhandled Rejection". M34, M35, M38, M39, M43, M44b và M47 đã chạy **trước** khi sửa kết nối giả và không chạy lại.
+    - **M36**: lần đầu test chỉ đỏ ở bước kiểm `getMe()`, **chưa chứng minh được** phần promise không ai xử lý. Lý do: `vi.fn()` tự gắn `.then` vào promise nó trả về, nên Node coi promise đã được xử lý. Đã cho kết nối giả trả promise riêng, kiểm phần này trước và chạy lại bản gốc (148/148 xanh). Lần hai test đỏ đúng chỗ, và Vitest cũng báo "Unhandled Rejection". M34, M35, M38, M39, M43, M44b và M47 đã chạy **trước** khi sửa kết nối giả; đầu đợt 10 đã chạy lại với kết nối giả mới. 11 lần chạy (M34a/b, M35a/b, M38a/b, M39, M43a/b, M44b, M47; mỗi lần 148 test) cho **cùng số test đỏ và cùng lý do** như trước. Vậy kết nối giả cũ chỉ che phần promise không ai xử lý của M36.
     - Các mutation làm đỏ nhiều test: **M34b** (14), **M43b** (9), **M43a** (5), **M38a** (4), **M44b** (4).
   - Skill giao diện: `lint.mjs` 0 FAIL, 0 WARN. `inspect.mjs` chạy trên `/login` của bản build: 0 FAIL, 1 WARN (hai thẻ cao lệch nhau; đợt này không sửa bố cục trang đó). Chưa chạy `inspect.mjs` cho màn phòng bị xóa vì cần backend và phòng thật.
   - Trên code cuối: frontend 530/530 (471 test cũ: 470 giữ nguyên, 1 ca đổi theo T057; thêm 60), backend 829/829, 0 bỏ qua (chạy trên máy).
-- [ ] T059 **Checkpoint**: commit `feat: giao diện xử lý tài khoản bị khóa và phòng bị xóa`, push, CI xanh.
+- [x] T059 **Checkpoint**: commit `feat: giao diện xử lý tài khoản bị khóa và phòng bị xóa`, push, CI xanh (#128 trên `6d8f8ff`).
 
 ## Đợt 10: Trang `/admin`
 
@@ -258,6 +258,9 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 
 - [ ] T060 Thêm API client, kiểu dữ liệu và hook TanStack Query (`retry: false` cho mutation, làm mới danh sách liên quan và nhật ký sau khi ghi). Thêm trang `/admin`, đăng ký route (`ProtectedRoute` bọc `AdminRoute`) và **thêm link** trong `AppHeader`, chỉ hiện với admin, ở cả menu điện thoại và thanh desktop. (QĐ6)
 - [ ] T061 Làm bốn phần: thống kê; danh sách/tìm user; tra cứu và xóa phòng; nhật ký. Phần nào cũng đủ ba trạng thái tải/lỗi/rỗng; gặp 403 thì báo mất quyền. Khóa, mở khóa, xóa phòng và chỉnh Xu/XP đều có bước xác nhận; ẩn nút khóa và chỉnh số dư ở dòng của chính mình. RequestId sinh khi mở hộp thoại; `duplicate_request` báo là đã ghi nhận. Dùng token có sẵn, mỗi component không quá ~150 dòng. (QĐ3, QĐ6, C9)
+  - Phần xem (10a) đã xong: bốn phần của trang, tìm, phân trang, tra cứu phòng và báo mất quyền. Báo mất quyền suy ra từ cache của TanStack Query và không đăng xuất. Phần ghi làm ở 10b.
+  - Mutation **M48–M54** (mỗi lần chạy 53 test): mutation nào cũng đỏ đúng test, đúng lý do; sau mỗi lần, mã băm của cả 9 file đều khớp. Riêng **M50b** (báo mất quyền làm React cảnh báo khi bấm "Kiểm tra lại") lần đầu **vẫn xanh** vì bước kiểm `console.error` đặt nhầm test. Đã chuyển sang đúng test; bản gốc xanh 53/53 và chạy lại M50b thì đỏ.
+- [x] T061b `PlayPage` luôn kèm lý do của server khi đưa người chơi về `/join`. Tài khoản bị khóa, phiên sai và sai phòng dùng chung mã `unauthorized`, chỉ khác câu thông báo. Test `JoinUnauthorized_GoesToJoinWithoutNotice` đổi thành 3 ca `JoinUnauthorized_GoesToJoinWithServerReason` (M54). (QĐ2)
 - [ ] T062 Test Vitest:
   - `adminAdjustment.test.ts`: kiểm `delta` và ghi chú ở các giá trị biên.
   - `AdminPage` và các phần con: tải, lỗi, rỗng, có dữ liệu, 403; link chỉ hiện với admin ở cả điện thoại và desktop.

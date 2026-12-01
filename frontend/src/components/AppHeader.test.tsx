@@ -8,7 +8,7 @@ import { AuthContext } from './authContext'
 
 const USER = { id: 'u1', email: 'a@b.c', displayName: 'Alice', role: 'user' as const }
 
-function renderHeader(auth: Partial<AuthContextValue>, current?: 'practice' | 'shop') {
+function renderHeader(auth: Partial<AuthContextValue>, current?: 'practice' | 'shop' | 'admin') {
   const value = { user: null, isLoading: false, logout: vi.fn(), ...auth } as unknown as AuthContextValue
   return {
     value,
@@ -40,6 +40,29 @@ describe('AppHeader', () => {
 
     expect(menu.querySelector('summary')?.textContent).toBe('Menu')
     expect([...menu.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['Phòng của tôi', 'Ôn tập', 'Cửa hàng', 'Xếp hạng'])
+  })
+
+  it('AppHeader_Admin_HasAdminLinkInBothMenuAndDesktopBar', () => {
+    const { container } = renderHeader({ user: { ...USER, role: 'admin' } }, 'admin')
+
+    const menuLinks = [...container.querySelectorAll('.menu-panel a')]
+    expect(menuLinks.map((a) => a.textContent)).toEqual(['Phòng của tôi', 'Ôn tập', 'Cửa hàng', 'Xếp hạng', 'Quản trị'])
+    const desktopLinks = [...container.querySelectorAll('nav > a.hide-sm')]
+    expect(desktopLinks.map((a) => a.textContent)).toContain('Quản trị')
+    for (const link of screen.getAllByRole('link', { name: 'Quản trị' })) {
+      expect(link.getAttribute('href')).toBe('/admin')
+      expect(link.getAttribute('aria-current')).toBe('page')
+    }
+  })
+
+  it.each([
+    ['NormalUser', USER],
+    ['LegacySessionWithoutRole', { id: 'u1', email: 'a@b.c', displayName: 'Alice' }],
+    ['SignedOut', null],
+  ])('AppHeader_%s_HasNoAdminLink', (_label, user) => {
+    renderHeader({ user: user as AuthContextValue['user'] })
+
+    expect(screen.queryByRole('link', { name: 'Quản trị' })).toBeNull()
   })
 
   it('AppHeader_ClickMenuLink_ClosesMenu', () => {

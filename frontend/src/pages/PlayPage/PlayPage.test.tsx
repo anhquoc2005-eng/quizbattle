@@ -42,7 +42,7 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-describe('PlayPage khi phòng bị xóa', () => {
+describe('PlayPage khi phiên không còn dùng được', () => {
   it.each([
     ['đang ở phòng chờ', true],
     ['chưa nhận RoomState', false],
@@ -60,15 +60,19 @@ describe('PlayPage khi phòng bị xóa', () => {
     expect(loadPlayerSession('ABC123')).toBeNull()
   })
 
-  it('JoinUnauthorized_GoesToJoinWithoutNotice', async () => {
-    await renderPlay()
+  // Server dùng chung mã unauthorized cho cả ba lý do (GameService.JoinAsPlayerAsync), chỉ khác câu thông báo.
+  it.each(['Tài khoản đã bị khóa.', 'Phiên không hợp lệ.', 'Phiên không khớp với phòng này.'])(
+    'JoinUnauthorized_GoesToJoinWithServerReason: %s',
+    async (message) => {
+      await renderPlay()
 
-    act(() => fakeHub.last.emit('Error', { method: 'JoinRoom', code: 'unauthorized', message: 'Phiên không hợp lệ.' }))
+      act(() => fakeHub.last.emit('Error', { method: 'JoinRoom', code: 'unauthorized', message }))
 
-    expect(await screen.findByRole('heading', { name: 'Vào phòng' })).toBeTruthy()
-    expect(screen.queryByRole('status')).toBeNull()
-    expect(loadPlayerSession('ABC123')).toBeNull()
-  })
+      expect(await screen.findByRole('heading', { name: 'Vào phòng' })).toBeTruthy()
+      expect(screen.getByRole('status').textContent).toBe(message)
+      expect(loadPlayerSession('ABC123')).toBeNull()
+    },
+  )
 
   it('OtherMethodNotFound_StaysInRoomAndKeepsSession', async () => {
     await renderPlay()

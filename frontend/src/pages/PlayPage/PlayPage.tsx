@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router'
 import { clearPlayerSession, loadPlayerSession } from '../../api/playerSession'
 import { GameConnectionProvider } from '../../realtime/GameConnectionProvider'
 import { getScreen } from '../../realtime/gameScreen'
-import { isRoomDeleted, isSessionReplaced, shouldDiscardSession } from '../../realtime/sessionErrors'
+import { shouldDiscardSession } from '../../realtime/sessionErrors'
 import { useGameConnection } from '../../realtime/useGameConnection'
 import { PlayFinished } from './PlayFinished'
 import { PlayLobby } from './PlayLobby'
@@ -42,9 +42,9 @@ function PlayPageContent({ code }: { code: string }) {
     }
 
     if (shouldDiscardSession(lastError)) {
-      const showReason = isSessionReplaced(lastError) || isRoomDeleted(lastError)
       clearPlayerSession(code)
-      navigate(`/join?code=${code}`, { replace: true, state: showReason ? { notice: lastError.message } : undefined })
+      // Luôn kèm lý do của server: bị khóa, phiên sai và sai phòng dùng chung mã unauthorized, chỉ khác câu thông báo.
+      navigate(`/join?code=${code}`, { replace: true, state: { notice: lastError.message } })
     }
   }, [lastError, code, navigate])
 

@@ -86,6 +86,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - Gửi lại lệnh khóa hoặc xóa phòng đã thành công với cùng RequestId: `duplicate_request`, không phải `already_locked` hay 404.
 - Hai admin gửi trùng RequestId cho hai user khác nhau: đúng một request thành công; request kia 409, không phải 500.
 - DB lỗi khi kiểm tài khoản: 500, không phải 401, để frontend không xóa phiên.
+- Client hủy request đúng lúc đang kiểm tài khoản: request bị từ chối, không có log Error. Lỗi DB và lỗi hủy do nguyên nhân khác vẫn là 500 và vẫn được ghi log.
 - Tài khoản không còn trong DB: 401.
 - Từ khóa tìm kiếm có `%`, `_` hoặc `\` được coi là ký tự thường.
 
@@ -139,7 +140,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - **SC-003**: Bất biến Xu và XP đúng sau mọi thao tác admin, kể cả khi chạy đồng thời.
 - **SC-004**: Không thao tác thất bại nào để lại nhật ký; không thao tác thành công nào thiếu nhật ký.
 - **SC-005**: Cùng một RequestId chỉ đổi dữ liệu tối đa một lần.
-- **SC-006**: Mỗi mutation M1–M24 làm đỏ đúng test nêu trong `plan.md`; khôi phục code thì test xanh lại.
+- **SC-006**: Mỗi mutation M1–M33 làm đỏ đúng test nêu trong `plan.md`; khôi phục code thì test xanh lại.
 
 ## Ảnh hưởng khi XP giảm
 - `LevelCalculator` là hàm thuần theo tổng XP nên tự trả cấp thấp hơn; không cần sửa công thức.

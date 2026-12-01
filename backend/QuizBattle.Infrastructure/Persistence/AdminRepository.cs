@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using QuizBattle.Application.Admin;
+using QuizBattle.Application.AiQuota;
 using QuizBattle.Application.Auth;
 using QuizBattle.Application.Common;
 using QuizBattle.Domain;
@@ -27,6 +28,33 @@ public sealed class AdminRepository(AppDbContext db) : IAdminRepository
     internal Func<Task>? BeforeWrite { get; set; }
 
     internal Func<Task>? BeforeCommit { get; set; }
+
+    public async Task<AdminStatsDto> GetStatsAsync(AdminStatsWindow window, CancellationToken cancellationToken)
+    {
+        // GROUP BY không trả dòng cho trạng thái có 0 phòng nên đọc bằng GetValueOrDefault.
+        var rooms = await db.Rooms
+            .GroupBy(r => r.Status)
+            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Status, x => x.Count, cancellationToken);
+
+        var finishedLast7Days = db.Rooms.Where(r =>
+            r.Status == RoomStatus.Finished && r.EndedAt >= window.Last7DaysStart && r.EndedAt < window.TodayEnd);
+
+        return new AdminStatsDto(
+            await db.Users.CountAsync(cancellationToken),
+            new AdminRoomCounts(
+                Draft: rooms.GetValueOrDefault(RoomStatus.Draft),
+                Lobby: rooms.GetValueOrDefault(RoomStatus.Lobby),
+                InProgress: rooms.GetValueOrDefault(RoomStatus.InProgress),
+                Finished: rooms.GetValueOrDefault(RoomStatus.Finished)),
+            await finishedLast7Days.CountAsync(r => r.EndedAt >= window.TodayStart, cancellationToken),
+            await finishedLast7Days.CountAsync(cancellationToken),
+            await db.AiUsages
+                .Where(u => u.Day == window.Today && u.Scope == AiQuotaScopes.Global)
+                .Select(u => u.Count)
+                .SingleOrDefaultAsync(cancellationToken),
+            await db.PracticeXpDailies.Where(d => d.Day == window.Today).SumAsync(d => d.Xp, cancellationToken));
+    }
 
     public async Task<PagedResult<AdminUserDto>> GetUsersAsync(string? search, int page, int pageSize, CancellationToken cancellationToken)
     {

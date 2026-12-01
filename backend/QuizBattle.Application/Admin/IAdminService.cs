@@ -5,6 +5,8 @@ namespace QuizBattle.Application.Admin;
 /// <summary>Nghiệp vụ trang quản trị. Không kiểm role ở đây: policy "Admin" đã chặn ở cổng.</summary>
 public interface IAdminService
 {
+    Task<AdminStatsDto> GetStatsAsync(CancellationToken cancellationToken);
+
     Task<PagedResult<AdminUserDto>> GetUsersAsync(string? search, int page, int pageSize, CancellationToken cancellationToken);
 
     /// <summary>Khóa tài khoản và làm mọi token đã phát hành của nó mất hiệu lực.</summary>

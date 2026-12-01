@@ -18,6 +18,11 @@ namespace QuizBattle.Api.Controllers;
 [Route("api/admin")]
 public sealed class AdminController(IAdminService adminService, GameBroadcaster broadcaster) : ControllerBase
 {
+    [HttpGet("stats")]
+    [ProducesResponseType<AdminStatsDto>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<AdminStatsDto>> GetStats(CancellationToken cancellationToken) =>
+        Ok(await adminService.GetStatsAsync(cancellationToken));
+
     [HttpGet("users")]
     [ProducesResponseType<PagedResult<AdminUserDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

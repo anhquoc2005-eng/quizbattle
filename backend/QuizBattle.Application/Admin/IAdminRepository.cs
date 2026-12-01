@@ -5,6 +5,8 @@ namespace QuizBattle.Application.Admin;
 
 public interface IAdminRepository
 {
+    Task<AdminStatsDto> GetStatsAsync(AdminStatsWindow window, CancellationToken cancellationToken);
+
     /// <summary>
     /// Tài khoản mới tạo trước (trùng thời điểm thì theo Id). search khớp một phần email hoặc tên, không phân biệt hoa
     /// thường, mọi ký tự đều là ký tự thường (kể cả %, _ và \); null là lấy tất cả.

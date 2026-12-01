@@ -200,15 +200,39 @@ Tách hai lần push: **4a** (T022 và phần Danh sách của T025), **4b** (ph
     - **M23** (luôn gửi sự kiện): chỉ đỏ `DeleteDraftOrFinished_DoesNotBroadcast`.
     - **M24** (đọc danh sách trước khi khóa phòng): chỉ đỏ `DeleteRoom_SessionCreatedWhileWaitingForRoom`. Các test đồng thời khác **vẫn xanh** vì dữ liệu của chúng có sẵn từ trước khi xóa.
   - Trên code cuối: backend 815/815, frontend 471/471, 0 bỏ qua (chạy trên máy).
-- [ ] T048 **Checkpoint**: commit `feat: quản trị viên tra cứu và xóa phòng`, push, CI xanh.
+- [x] T048 **Checkpoint**: commit `feat: quản trị viên tra cứu và xóa phòng`, push, CI xanh.
+  - CI #126 xanh trên `edcc812` (người dùng xác nhận); 815/815 test xanh, 0 bỏ qua (chạy trên máy).
 
 ## Đợt 8: Thống kê và SQL production
 
-- [ ] T049 `GET /api/admin/stats`: số trận tính theo `VietnamDay` với cận đổi sang UTC; luôn trả đủ 4 trạng thái phòng. (QĐ3a, Đ4)
-- [ ] T050 Test `Integration/AdminStatsTests.cs`. DB test dùng chung, nên so **chênh lệch trước/sau** hoặc dùng `FakeTimeProvider` với ngày riêng cho mỗi test: `Stats_FinishedToday_UsesVietnamMidnightBoundaries` (ngay trước, đúng và ngay sau mốc 17:00 UTC); `Stats_Last7Days_IncludesTodayAndPreviousSix`; `Stats_OnlyFinishedRoomsCountAsMatches`; `Stats_RoomsByStatus_AllFourPresent`; `Stats_UsersRoomsAiPractice_MatchSeededData` (AI chỉ tính `global`, XP chỉ tính hôm nay); `Stats_NoCountersForDay_ReturnsZero`. Test HTTP: `Stats_Anonymous401_User403_Admin200`; `Paging_NonNumericOrBeyondInt_Returns400WithoutCode` (`page=abc` và `page` vượt `int`, cho cả `users` và `actions`: lỗi 400 mặc định của ASP.NET, không có `code`) để chốt hành vi. (QĐ3a, QĐ5)
-- [ ] T051 Test rà soát `AdminEndpoints_AllRequireAdminPolicyAndRateLimit`: duyệt mọi endpoint `/api/admin/*` đã đăng ký, xác nhận có policy `Admin`, có rate limit `admin`, không có `[AllowAnonymous]` và danh sách khớp đúng 9 endpoint trong `plan.md`, để endpoint mới không bị sót. (QĐ5)
-- [ ] T052 Xuất `D:\IT_Code\Quiz_Battle\sql\006-AddAdmin.sql` (ngoài repo) bằng lệnh trong `plan.md`. Kiểm `DROP`, `DELETE`, `TRUNCATE`, vị trí `ADD CONSTRAINT`, cặp transaction và RLS; ghi kích thước và SHA-256. (QĐ7, C12)
-- [ ] T053 Chạy file SQL **hai lần** trên DB tạm ở `AddPracticeMode` có dữ liệu mẫu, rồi xóa **đúng** DB tạm đó. Ghi kết quả: mã thoát, dữ liệu trước/sau, lịch sử migration, CHECK, RLS. Không chạm DB dev hay production. (QĐ7)
+- [x] T049 `GET /api/admin/stats`: số trận tính theo `VietnamDay` với cận đổi sang UTC; luôn trả đủ 4 trạng thái phòng. (QĐ3a, Đ4)
+- [x] T050 Test `Integration/AdminStatsTests.cs` và `Http/AdminStatsHttpTests.cs`. `Stats_RoomsByStatus_AllFourPresent` xóa `Rooms` trong một transaction rồi rollback để thử trạng thái có 0 phòng. Cách này an toàn vì cả 39 file có test cần DB (tính đến trước đợt 8) và các file mới đều thuộc collection `Database`, chạy tuần tự, và mỗi lần chạy có DB tạm riêng. DB test dùng chung, nên so **chênh lệch trước/sau** hoặc dùng `FakeTimeProvider` với ngày riêng cho mỗi test: `Stats_FinishedToday_UsesVietnamMidnightBoundaries` (ngay trước, đúng và ngay sau mốc 17:00 UTC); `Stats_Last7Days_IncludesTodayAndPreviousSix`; `Stats_OnlyFinishedRoomsCountAsMatches`; `Stats_RoomsByStatus_AllFourPresent`; `Stats_UsersRoomsAiPractice_MatchSeededData` (AI chỉ tính `global`, XP chỉ tính hôm nay); `Stats_NoCountersForDay_ReturnsZero`. Test HTTP: `Stats_Anonymous401_User403_Admin200`; `Paging_NonNumericOrBeyondInt_Returns400WithoutCode` (`page=abc` và `page` vượt `int`, cho cả `users` và `actions`: lỗi 400 mặc định của ASP.NET, không có `code`) để chốt hành vi. (QĐ3a, QĐ5)
+- [x] T051 Test rà soát `AdminEndpoints_AllRequireAdminPolicyAndRateLimit` (`Http/AdminStatsHttpTests.cs`): đọc `EndpointDataSource`, nên endpoint ở controller khác cũng không lọt. Danh sách phải khớp đúng 9 cặp method + route trong `plan.md`, gồm cả `GET` và `DELETE rooms/{code}`. Endpoint nào cũng có policy `Admin` và rate limit `admin`, không có `[AllowAnonymous]` hay `[DisableRateLimiting]`. (QĐ5)
+- [x] T052 Xuất `D:\IT_Code\Quiz_Battle\sql\006-AddAdmin.sql` (ngoài repo) bằng lệnh trong `plan.md`. Kiểm `DROP`, `DELETE`, `TRUNCATE`, vị trí `ADD CONSTRAINT`, cặp transaction và RLS; ghi kích thước và SHA-256. (QĐ7, C12)
+  - Kết quả: 6584 byte, **có BOM UTF-8**, xuống dòng CRLF. SHA-256 `f9f0b9bf3f4ec0a7b3e64a24dd52aff44cfeaad8655e92570a0883b909892b85`. File chỉ chứa `AddAdmin`, nằm trọn trong một cặp `START TRANSACTION`/`COMMIT`, và bật RLS cho hai bảng mới. Có đúng một `DROP` (`CK_CoinTransactions_ReasonShape`, dòng 129), lệnh schema kế tiếp là `ADD` cùng tên (dòng 136). Không có `DELETE FROM` hay `TRUNCATE`. `migrations script` không có `--connection`, nên lệnh chạy với chuỗi kết nối và khóa JWT giả.
+  - Hai file kèm theo, UTF-8 không BOM: `006a-kiem-tra-truoc.sql` (chỉ đọc) và `006b-cap-admin.sql` (cấp admin, tự kiểm đúng 1 dòng).
+- [x] T053 Chạy file SQL **hai lần** trên DB tạm ở `AddPracticeMode` có dữ liệu mẫu, rồi xóa **đúng** DB tạm đó. Ghi kết quả: mã thoát, dữ liệu trước/sau, lịch sử migration, CHECK, RLS. Không chạm DB dev hay production. (QĐ7)
+  - Chạy đúng file của T052 (so lại SHA-256 trước khi chạy), dùng `psql` có `ON_ERROR_STOP=1` và `dotnet ef` có `--connection`. Dữ liệu mẫu có đủ hai Reason mà CHECK cũ cho phép, kể cả dòng có `RoomId`/`MatchRewardId` NULL. `AdminAdjustment` chỉ thêm được sau lần 1.
+  - **DB A**: file (a) trước lần 1 ra `MatchReward` 4, `ShopPurchase` 1. Cả hai lần chạy đều thoát mã 0. Sau mỗi lần, các mục sau đều đạt:
+    - lịch sử migration, RLS và giá trị mặc định của ba cột mới;
+    - bất biến Xu và XP ba nguồn;
+    - CHECK mới đã được xác thực và chặn 4/4 dữ liệu sai bằng `23514`.
+  - Sau lần 1, số dòng và md5 của cột cũ ở 11 bảng không đổi. Trước lần 2 có đủ 3 Reason (`AdminAdjustment` gồm cả cộng và trừ). Sau lần 2, `Users`, `CoinTransactions`, hai bảng mới, lịch sử và OID của CHECK đều không đổi (không `DROP`/`ADD` lại), và admin vẫn là admin.
+  - **File (b) trên DB A**: chưa thay email, email sai, hoặc có 2 dòng khớp thì thoát mã 3 và không cấp quyền cho ai. Email đúng, hoặc viết hoa khác bản lưu và có khoảng trắng hai đầu, thì cấp đúng 1 admin. `Users` không có unique index trên `lower("Email")`, mà có unique index trên `"Email"` và `CK_Users_Email_Lowercase`.
+  - **DB B (đối chứng)**: một dòng có Reason `Legacy`, CHECK cũ ở dạng `NOT VALID`. File 006 dừng ở `ADD` với `23514` và thoát mã 3. Mọi thứ được rollback: không có cột, bảng hay dòng lịch sử mới, CHECK cũ vẫn còn, dữ liệu không đổi. File (a) cũng làm lộ dòng `Legacy`.
+  - Đã xóa đúng hai DB tạm, còn sót 0.
+- [x] Mutation đợt 8: **M25–M33**.
+  - Kết quả: M25–M32 chạy 9 test thống kê, M33 chạy 27 test kiểm tài khoản. Bản gốc của cả hai nhóm xanh 36/36. Sau mỗi lần, đúng file bị sửa được khôi phục và mã băm của cả bốn file đều khớp.
+    - **M25**: đỏ test nửa đêm VN, và cả `Last7Days`.
+    - **M26a**: chỉ đỏ test nửa đêm VN. **M26b**: đỏ thêm `Last7Days`.
+    - **M27a/b**: chỉ đỏ `Last7Days` (6 và 10 thay vì 8).
+    - **M28**: chỉ đỏ `OnlyFinished` (4 thay vì 1).
+    - **M29**: chỉ đỏ `MatchSeededData` (10 thay vì 7). **M30**: đỏ test đó (85 thay vì 35) và `NoCountersForDay`.
+    - **M31**: chỉ đỏ `RoomsByStatus`. `MatchSeededData` **vẫn xanh** vì test đó thêm số phòng `Draft` và `Lobby` bằng nhau.
+    - **M32a/b/c**: đỏ test rà soát, nêu đúng lý do. M32a còn làm đỏ test 401/403: ẩn danh nhận 500 vì bộ chia rate limit cần user đã đăng nhập.
+    - **M33a**: lần đầu, test tích hợp dừng ở bước kiểm mã 401 nên **chưa chứng minh được** phần log. Đã kiểm log trước rồi chạy lại: đỏ vì có đúng dòng Error của `JwtBearerHandler`, kèm mã 499. Unit test cũng đỏ.
+    - **M33b**: đỏ unit test và test HTTP (401 thay vì 500). **M33c**: chỉ đỏ unit test, vì endpoint cần đăng nhập vẫn trả 401. **M33d**: chỉ đỏ unit test về DB lỗi.
+  - Trên code cuối: backend 829/829, frontend 471/471, 0 bỏ qua (chạy trên máy).
 - [ ] T054 Cập nhật `README.md`: tính năng, thứ tự migration rồi deploy, SQL cấp/thu quyền, hạn chế chính. **Checkpoint**: commit `feat: thống kê quản trị và hướng dẫn triển khai`, push, CI xanh. (QĐ3a, QĐ7)
 
 ## Đợt 9: Frontend cho phiên đăng nhập và phòng
@@ -238,7 +262,7 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 - [x] **Đã làm ở đợt 6, chọn guard** (`EnsureNotTracked`, test ở T039, mutation M17): `ExecuteOnUserAsync` dùng `FromSql ... FOR UPDATE` trên `DbContext` có tracking. Nếu `User` liên quan đã được track trước đó trong cùng request, EF giữ giá trị của bản **cũ** dù câu SQL đọc bản mới, nên bước kiểm `admin_revoked` (và cả số dư) có thể sai. Đợt 6 chọn một trong hai:
   - Thêm guard: trước khi khóa, ném lỗi nếu `ChangeTracker` đã có `User` với Id của admin hoặc của người bị tác động; kèm test.
   - Hoặc chứng minh không đường nào track `User` trước khi khóa.
-- [ ] **Xem lại ở đợt 8**: `OnTokenValidated` truyền `HttpContext.RequestAborted` vào `GetAccessAsync`. Client hủy request đúng lúc truy vấn đang chạy có thể làm ném `OperationCanceledException`, rồi bị `GlobalExceptionHandler` ghi log như lỗi 500. Không ảnh hưởng người dùng (họ đã rời đi), nhưng làm nhiễu log và cảnh báo lỗi. Khi xem lại: tái hiện trước, rồi chọn cách xử lý không che lỗi DB thật.
+- [x] **Đã làm ở đợt 8**: `OnTokenValidated` truyền `HttpContext.RequestAborted` vào `GetAccessAsync`. Ghi chú cũ đoán rằng client hủy request sẽ bị `GlobalExceptionHandler` ghi log như lỗi 500. Tái hiện 3/3 lần (TestServer, truy vấn Npgsql thật) cho thấy **không phải vậy**: ASP.NET Core 8 trả 499 và handler đó không được gọi, nhưng `JwtBearerHandler` ghi một dòng Error. Đã sửa trong `AccountAccessItems`: chỉ bắt lỗi hủy khi chính client đã hủy, rồi từ chối request (xem `plan.md`, mục Xác thực và quyền). Test: `AccountAccessItemsTests` (3) và `AccountAccessCancellationTests` (2); mutation M33.
 
 ## Việc sau Admin
 
@@ -291,7 +315,7 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 | **6** | Xác nhận trước thao tác ghi; đúng hệ thiết kế | T061, T063 | T062, T063 |
 | **7** | Một migration, RLS cho bảng mới | T003 | T004 `NewTables_HaveRlsEnabled` |
 | **7** | SQL idempotent, đúng một `DROP` | T003, T052 | T052, T053 |
-| **7** | SQL cấp admin đầu tiên | T054 (`plan.md` mục Migration) | T019 (cấp/thu quyền bằng SQL) |
+| **7** | SQL cấp admin đầu tiên | T052 (`006b-cap-admin.sql`), T054 (README, `plan.md` mục Migration) | T019 (cấp/thu quyền bằng SQL), T053 (chạy thử file (b)) |
 
 ### Điểm chốt ở vòng duyệt
 
@@ -342,5 +366,14 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 | M22 | Bỏ người có `PracticeSessions` khỏi danh sách khóa | T047 | T046b `DeleteVsPracticeSubmit_HostWithoutReward` |
 | M23 | Luôn gửi sự kiện khi xóa phòng | T047 | T045 `DeleteDraftOrFinished_DoesNotBroadcast` |
 | M24 | Đọc danh sách khóa trước khi khóa phòng | T047 | T046 `DeleteRoom_SessionCreatedWhileWaitingForRoom…` |
+| M25 | Mốc ngày theo nửa đêm UTC | Đợt 8 | T050 `Stats_FinishedToday_UsesVietnamMidnightBoundaries` |
+| M26 | Sai cận của khoảng ngày | Đợt 8 | Như M25 |
+| M27 | Tính 6 hoặc 8 ngày | Đợt 8 | T050 `Stats_Last7Days_IncludesTodayAndPreviousSix` |
+| M28 | Bỏ lọc `Finished` | Đợt 8 | T050 `Stats_OnlyFinishedRoomsCountAsMatches` |
+| M29 | Cộng mọi phạm vi AI | Đợt 8 | T050 `Stats_UsersRoomsAiPractice_MatchSeededData` |
+| M30 | Bỏ lọc ngày của XP ôn tập | Đợt 8 | Như M29 |
+| M31 | Tráo số phòng `Draft` và `Lobby` | Đợt 8 | T050 `Stats_RoomsByStatus_AllFourPresent` |
+| M32 | Endpoint hở quyền, bỏ rate limit hoặc ngoài danh sách | Đợt 8 | T051 `AdminEndpoints_AllRequireAdminPolicyAndRateLimit` |
+| M33 | Xử lý sai khi client hủy request | Đợt 8 | `AccountAccessItemsTests`, `AccountAccessCancellationTests` (xem Việc treo) |
 
 Lớp có thể che từng mutation và cách test tránh bị che: xem bảng Mutation trong [plan.md](./plan.md). M3, M6 và ca đối chứng của M21 dùng cờ `internal`: test độ nhạy **xanh** khi quan sát được lỗi do mutation gây ra. Các mutation khác, và M21 khi đổi giá trị mặc định của cờ, sửa code tạm: test phải **đỏ**.

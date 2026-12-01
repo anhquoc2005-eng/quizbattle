@@ -96,7 +96,8 @@ OnTokenValidated
 - **Policy `Admin`**: yêu cầu đã đăng nhập **và** `(ctx.Resource as HttpContext)?.Items[Role]` là `Admin`. Đặt `[Authorize(Policy = "Admin")]` một lần ở `AdminController`. Ẩn danh → 401, user thường → 403 không có `code` (khác với `admin_revoked` của bước kiểm lại). Policy chạy trong `UseAuthorization`, **trước** `UseRateLimiter` (`Program.cs:181-182`), nên 403 không bao giờ bị tính lượt.
 - **Policy `HubAccess`** gắn vào `MapHub<GameHub>`: đạt khi **không có** `Items[Rejected]`. Khách và JWT hết hạn không có cờ này nên giữ hành vi cũ. Policy này không yêu cầu đăng nhập.
 - **Lỗi 401**: `UseStatusCodePages` trả ProblemDetails, không có `code`, như hiện tại. Ở `POST /api/rooms/{code}/players` (ẩn danh), `GetOptionalUserId()` ném 401 `token_invalid`, không biến người dùng thành khách.
-- **DB lỗi**: không bắt exception trong `OnTokenValidated`; kết quả phải là 500. Frontend chỉ xóa phiên khi gặp 401.
+- **DB lỗi**: `OnTokenValidated` không bắt exception nào, trừ trường hợp client hủy ở dòng dưới; kết quả phải là 500. Frontend chỉ xóa phiên khi gặp 401.
+- **Client hủy request trong lúc kiểm tài khoản**: chỉ bắt `OperationCanceledException` **khi** `RequestAborted` đã bị hủy, rồi từ chối như tài khoản không hợp lệ (`Items[Rejected]` và `Fail`). Nếu để exception thoát ra, ASP.NET Core 8 trả 499 (không phải 500, và `GlobalExceptionHandler` không được gọi), nhưng `JwtBearerHandler` ghi một dòng Error vô nghĩa. Không dùng `CancellationToken.None`, vì khi DB chậm, request đã hủy vẫn chiếm kết nối. Không tắt log của `JwtBearerHandler`, vì sẽ che cả lỗi DB thật. Log của request bị hủy ở endpoint cần đăng nhập ghi 401 thay vì 499; client đã rời đi nên không nhận mã này.
 - **Đăng nhập**: kiểm mật khẩu **trước**, rồi mới kiểm `LockedAt` và ném `ForbiddenException("...", "ACCOUNT_LOCKED")`. Nếu tài khoản bị khóa giữa lúc đọc user và phát token, token mang version cũ nên bị từ chối ở lần dùng đầu tiên.
 - **Tên claim**: `tv`, kiểu số nguyên. Role **không** nằm trong JWT.
 
@@ -378,6 +379,15 @@ Mỗi mutation: test xanh → áp mutation → test nêu tên phải **đỏ đ�
 | M22 | Bỏ người có `PracticeSessions` khỏi danh sách khóa | Người ôn có thưởng vẫn được khóa nhờ `MatchRewards` | `DeleteVsPracticeSubmit_HostWithoutReward` (`23503` → 500) |
 | M23 | Luôn gửi sự kiện khi xóa phòng | Người trong phòng `Lobby` vẫn nhận đúng | `DeleteDraftOrFinished_DoesNotBroadcast` (gửi sự kiện mốc, không chờ theo thời gian) |
 | M24 | Đọc danh sách khóa trước khi khóa phòng | Danh sách chỉ sai nếu lượt ôn được commit đúng lúc lệnh xóa chờ phòng | `DeleteRoom_SessionCreatedWhileWaitingForRoom_AlsoLocksThatUser` |
+| M25 | Mốc ngày tính theo nửa đêm UTC | Trận vào buổi trưa giờ VN thuộc cùng một ngày ở cả hai cách tính | `Stats_FinishedToday_UsesVietnamMidnightBoundaries` |
+| M26 | Sai cận: `>=` thành `>` (a), `<` thành `<=` (b) | Chỉ sai với trận kết thúc đúng mốc 17:00 UTC | Như M25, có trận đúng mốc và lệch 1 micro giây |
+| M27 | Tính 6 ngày (a) hoặc 8 ngày (b) thay vì 7 | Chỉ sai nếu có trận ở ngày biên | `Stats_Last7Days_IncludesTodayAndPreviousSix` (mỗi ngày một trận, cả ngoài khoảng) |
+| M28 | Bỏ lọc `Status = Finished` | Dữ liệu thật: phòng chưa kết thúc có `EndedAt` NULL nên vẫn bị loại | `Stats_OnlyFinishedRoomsCountAsMatches` (cả 4 trạng thái đều có `EndedAt`) |
+| M29 | Cộng mọi phạm vi AI | Chỉ có dòng `global` thì vẫn đúng | `Stats_UsersRoomsAiPractice_MatchSeededData` |
+| M30 | Bỏ lọc ngày của XP ôn tập | Chỉ có dữ liệu hôm nay thì vẫn đúng | Như M29 |
+| M31 | Tráo số phòng `Draft` và `Lobby` | Hai số bằng nhau thì không thấy | `Stats_RoomsByStatus_AllFourPresent` (số lượng khác nhau, có trạng thái 0 phòng) |
+| M32 | Endpoint có `[AllowAnonymous]` (a), có `[DisableRateLimiting]` (b), hoặc endpoint thứ 10 (c) | Test 401/403 chỉ kiểm endpoint đã biết, và không kiểm rate limit của từng endpoint | `AdminEndpoints_AllRequireAdminPolicyAndRateLimit` |
+| M33 | Client hủy: không bắt lỗi (a), bỏ điều kiện `when` (b), không đặt `Rejected` (c), bắt mọi `Exception` (d) | (a) client đã đi nên chỉ thấy trong log; (c) endpoint cần đăng nhập vẫn trả 401 | (a) `ClientAbortsDuringAccessQuery_IsRejectedWithoutErrorLog`; (b) `AccessCheckCanceledWhileClientConnected_Returns500AndLogsError`; (c) `OnTokenValidated_ClientAborted_RejectsWithoutThrowing`; (d) `OnTokenValidated_DatabaseErrorWhileClientAborted_Throws` |
 
 **Cách đếm `40P01`**: `DeadlockCounter` nghe `AppDomain.FirstChanceException`. Câu `SELECT … FOR UPDATE` nhiều dòng khóa dần từng dòng, nên `40P01` có thể nổ lúc đọc kết quả (`NpgsqlDataReader.Read`). `DbCommandInterceptor.CommandFailed` không thấy lỗi này, vì vậy bộ đếm cũ ở đợt 4 có thể báo 0 dù có deadlock. Test đối chứng cố tình tạo deadlock để kiểm chính bộ đếm.
 
@@ -398,23 +408,18 @@ M8 không có tình trạng này: hai admin và hai user đích tách biệt nê
 
 1. Xuất SQL, lưu **ngoài repo** như 005:
    `dotnet ef migrations script 20261121094752_AddPracticeMode AddAdmin --idempotent`
-   → `D:\IT_Code\Quiz_Battle\sql\006-AddAdmin.sql`; ghi kích thước và SHA-256.
+   → `D:\IT_Code\Quiz_Battle\sql\006-AddAdmin.sql`; ghi kích thước, SHA-256 và có BOM hay không. Lệnh này **không có** `--connection` và không kết nối DB, nhưng vẫn khởi động host để đọc cấu hình. Vì vậy phải đặt `ConnectionStrings__Default` và `Jwt__Key` giả cho riêng tiến trình đó (như `scripts/migrate-prod.ps1`). `dotnet ef database update` thì luôn phải có `--connection`.
 2. Kiểm file: chỉ có **một** `DROP`, là `DROP CONSTRAINT "CK_CoinTransactions_ReasonShape"`. `ADD CONSTRAINT` cùng tên phải là lệnh thay đổi schema kế tiếp và nằm trong cùng cặp `START TRANSACTION`/`COMMIT`. Không có `DELETE FROM` hay `TRUNCATE`. Chữ `ON DELETE` của FK không tính là lệnh xóa.
-3. Chạy file **hai lần** trên DB tạm đang ở `AddPracticeMode` và có dữ liệu mẫu, dùng `ON_ERROR_STOP=1`. Cả hai lần phải thoát mã 0, dữ liệu cũ không đổi, CHECK mới chặn dữ liệu sai và RLS đã bật.
-4. Người dùng tự chạy trên Supabase (Session pooler, cổng 5432), rồi kiểm:
+3. Chạy file **hai lần** trên DB tạm đang ở `AddPracticeMode` và có dữ liệu mẫu, dùng `ON_ERROR_STOP=1`. Cả hai lần phải thoát mã 0, dữ liệu cũ không đổi, CHECK mới chặn dữ liệu sai và RLS đã bật. Dữ liệu mẫu phải có mọi `Reason` mà CHECK cũ cho phép. Chạy thêm một DB đối chứng có dòng `Reason` lạ: `ADD` phải báo `23514` và cả migration được rollback.
+4. Người dùng tự chạy `006a-kiem-tra-truoc.sql` (chỉ đọc) trên Supabase. Chỉ được thấy `MatchReward` và/hoặc `ShopPurchase`, nếu khác thì **dừng**. Nếu đạt thì chạy `006-AddAdmin.sql` (Session pooler, cổng 5432), rồi kiểm:
    ```sql
    SELECT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY 1 DESC LIMIT 1;
    SELECT relname, relrowsecurity FROM pg_class WHERE relname IN ('AdminActions', 'XpAdjustments');
    ```
 5. Merge và deploy backend, frontend.
-6. Người dùng tự cấp admin đầu tiên. Thay email trước khi chạy; kết quả phải có **đúng một dòng**, nếu không thì `ROLLBACK`:
-   ```sql
-   BEGIN;
-   UPDATE "Users" SET "Role" = 'admin' WHERE "Email" = lower('EMAIL_CUA_BAN')
-   RETURNING "Id", "Email", "Role";
-   COMMIT;
-   ```
-   Không cần đăng nhập lại, chỉ cần tải lại trang. Thu quyền: đổi `'admin'` thành `'user'`.
+6. Người dùng tự cấp admin đầu tiên bằng `006b-cap-admin.sql` (README, mục Quản trị, có cùng câu lệnh). Thay email ở một chỗ rồi chạy cả file. Email được so không phân biệt hoa thường. `UPDATE` và bước kiểm `ROW_COUNT` nằm trong một khối `DO`: khác 1 dòng (0 hoặc nhiều hơn 1) thì báo lỗi và **không thay đổi nào được lưu**, không phụ thuộc người chạy có nhớ `ROLLBACK` hay không. Câu `SELECT` cuối liệt kê mọi admin để xác nhận.
+   `Users` không có unique index trên `lower("Email")`. Unique index trên `"Email"` cùng `CK_Users_Email_Lowercase` khiến bình thường không thể có hai dòng khớp.
+   Không cần đăng nhập lại, chỉ cần tải lại trang. Thu quyền: dùng câu lệnh trên, đổi `'admin'` trong câu `UPDATE` thành `'user'`.
 7. Mở khóa khẩn cấp khi không còn admin nào dùng được (không giảm `TokenVersion`):
    `UPDATE "Users" SET "LockedAt" = NULL WHERE "Email" = lower('EMAIL_CUA_BAN');`
    Cách này không ghi nhật ký, chỉ dùng khi không còn cách nào khác.

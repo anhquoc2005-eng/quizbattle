@@ -39,11 +39,21 @@ public static class AccountAccessItems
     {
         var httpContext = context.HttpContext;
 
-        // Không try/catch: DB lỗi phải ra 500. Nếu trả 401, frontend sẽ xóa phiên đăng nhập của người dùng.
-        var access = context.Principal is { } principal && principal.TryGetAccount(out var userId, out var tokenVersion)
-            ? await httpContext.RequestServices.GetRequiredService<IAccountAccessService>()
-                .GetAccessAsync(userId, tokenVersion, httpContext.RequestAborted)
-            : null;
+        AccountAccess? access;
+        try
+        {
+            access = context.Principal is { } principal && principal.TryGetAccount(out var userId, out var tokenVersion)
+                ? await httpContext.RequestServices.GetRequiredService<IAccountAccessService>()
+                    .GetAccessAsync(userId, tokenVersion, httpContext.RequestAborted)
+                : null;
+        }
+        catch (OperationCanceledException) when (httpContext.RequestAborted.IsCancellationRequested)
+        {
+            // Client đã hủy request: để lỗi thoát ra thì JwtBearerHandler ghi một dòng Error vô nghĩa. Chưa kiểm được tài khoản
+            // nên vẫn phải từ chối. CHỈ bắt đúng trường hợp này: DB lỗi phải ra 500, vì nếu trả 401 thì frontend sẽ xóa phiên
+            // đăng nhập của người dùng.
+            access = null;
+        }
 
         if (access is null)
         {

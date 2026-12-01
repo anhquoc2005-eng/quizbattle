@@ -1,5 +1,6 @@
 using QuizBattle.Application.Common;
 using QuizBattle.Domain;
+using QuizBattle.Domain.AiQuota;
 using QuizBattle.Domain.Entities;
 using QuizBattle.Domain.Enums;
 
@@ -12,6 +13,19 @@ public sealed class AdminService(IAdminRepository adminRepository, TimeProvider 
     public const int MaxAdjustment = 10_000;
     public const int MinNoteLength = 3;
     public const int MaxNoteLength = 200;
+
+    public Task<AdminStatsDto> GetStatsAsync(CancellationToken cancellationToken)
+    {
+        var today = VietnamDay.DayOf(timeProvider.GetUtcNow());
+
+        // NextResetAt(ngày) là 00:00 giờ VN của ngày kế tiếp. Đổi sang UTC vì Npgsql chỉ nhận offset 0 cho timestamptz.
+        var window = new AdminStatsWindow(
+            today,
+            TodayStart: VietnamDay.NextResetAt(today.AddDays(-1)).ToUniversalTime(),
+            TodayEnd: VietnamDay.NextResetAt(today).ToUniversalTime(),
+            Last7DaysStart: VietnamDay.NextResetAt(today.AddDays(-7)).ToUniversalTime());
+        return adminRepository.GetStatsAsync(window, cancellationToken);
+    }
 
     public Task<PagedResult<AdminUserDto>> GetUsersAsync(string? search, int page, int pageSize, CancellationToken cancellationToken)
     {

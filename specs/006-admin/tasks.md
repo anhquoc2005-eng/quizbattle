@@ -270,11 +270,32 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
     - **M59a** và **M65** cũng bị ảnh hưởng: lần đầu không đỏ ở bước "chưa gửi" như thiết kế. Chạy lại thì đỏ đúng bước đó.
     - **M61b** lần đầu đỏ ở câu thông báo, chưa tới bước kiểm nút bị khóa. Đã kiểm nút trước và chạy lại.
     - **M66** lần đầu sửa nhầm, làm mất dấu cách giữa hai class nên đo ra 36px. Sửa đúng thì Chrome đo ra 38,5px.
-- [ ] T063 Kiểm tay ở 375px và desktop, gồm cả dùng bàn phím. Chạy `lint.mjs` và `inspect.mjs` của skill giao diện nếu có trên máy và sửa hết FAIL; nếu không chạy được thì báo rõ. **Checkpoint cuối**: rà bảng đối chiếu, commit `feat: trang quản trị`, push, CI xanh. **Không merge** cho tới khi người dùng xác nhận đã chạy migration production. (QĐ6, QĐ7) Chưa đánh dấu vì **còn chờ CI của 10b**; các phần khác đã xong:
+- [x] T063 Kiểm tay ở 375px và desktop, gồm cả dùng bàn phím. Chạy `lint.mjs` và `inspect.mjs` của skill giao diện nếu có trên máy và sửa hết FAIL; nếu không chạy được thì báo rõ. **Checkpoint cuối**: rà bảng đối chiếu, commit `feat: trang quản trị`, push, CI xanh. **Không merge** cho tới khi người dùng xác nhận đã chạy migration production. (QĐ6, QĐ7) CI xanh: #129 (`d9ca6e6`, 10a) và #130 (`4dfc1c6`, 10b). Kết quả:
   - Đo bản build bằng Chrome, với API giả, ở 320×640, 375×812, 1280×800 và 1536×695, mỗi kích thước 8 trạng thái: không tràn ngang, nút thấp nhất **44px** (`getBoundingClientRect`), hộp thoại nằm trong màn hình hoặc cuộn được tới nút cuối. Tên 50 ký tự (có dấu cách và liền khối) luôn nằm trong thẻ, trên một dòng. Thanh đầu trang đo riêng: 44px trên điện thoại, 36px trên desktop.
   - Đo thêm thanh đầu trang từ 641 đến 1024px. Link mới làm trang tràn 13px ở 641px, nên dưới 900px khoảng cách giữa các link của admin giảm còn 12px. Ở 768px trở xuống, chữ trong link bị xuống dòng với **mọi** tài khoản (có sẵn từ trước, chưa sửa).
   - Bàn phím và chuột: Tab đúng thứ tự, Esc đóng hộp và trả tiêu điểm về nút đã mở (cả sau khi khóa xong), Esc lần đầu không đóng hộp đang gửi, bấm đúp "Tiếp tục" không gửi.
   - Skill giao diện: `lint.mjs --app` (13 file) và `inspect.mjs --app` đều 0 FAIL, 0 WARN.
+
+### Kết quả test trình duyệt 01/12
+
+Cố vấn test `/admin` trên `4dfc1c6`, với backend thật và DB dev. Kết quả: **đạt**. Frontend gọi API qua proxy cùng origin của Vite, nên lần test này không kiểm tra CORS.
+
+- Khóa chủ phòng: chủ phòng bị đưa về `/login`, trận không bắt đầu.
+- Đăng nhập khi tài khoản bị khóa: báo đúng lý do.
+- Khóa và mở khóa trên giao diện đều được; sau khi mở khóa, token cũ vẫn nhận 401.
+- Chỉnh Xu/XP:
+  - Bấm đúp "Xác nhận" khi cộng 100 Xu: chỉ có 1 dòng nhật ký `adjust_coins` +100, số dư 0 → 100.
+  - Trừ 50 XP khi người dùng đang có 0 XP (`insufficient_xp`): hộp thoại báo "Người dùng không đủ XP để trừ.", XP giữ 0, không có dòng nhật ký mới.
+  - Lỗi mạng: gửi lại dùng cùng `requestId`.
+  - Mất phản hồi: gửi lại nhận `duplicate_request`, giao diện báo "đã ghi nhận".
+- Xóa phòng: người chơi được đưa về `/join` kèm lý do.
+- Ở 320px, trang không tràn ngang.
+
+Ba lỗi nhỏ để sau (chưa sửa):
+
+- Lỗi kiểm tra dữ liệu nhập không tự xóa khi gõ tiếp.
+- Nút "Quay lại sửa" khi bị tắt khó nhận ra.
+- Nhật ký hiện id rút gọn thay vì tên.
 
 ---
 

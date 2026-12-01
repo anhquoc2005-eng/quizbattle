@@ -49,7 +49,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 | K4 | Khách luôn có `Player.UserId = null`; người chơi có tài khoản vào hub bằng token phiên, không bằng JWT | Chặn theo `LockedAt` của `Player.UserId` (C2) |
 | K5 | `GameHub` cho kết nối ẩn danh; JWT hỏng vẫn kết nối được, đến `JoinRoom` mới báo lỗi | Gắn policy vào endpoint hub (Đ2) |
 | K6 | `GetOptionalUserId()` dựa vào `OnAuthenticationFailed`, dự kiến không chạy khi `OnTokenValidated` gọi `Fail()` | Hàm vẫn rơi về `token_invalid`, JoinPage đã xử lý; khóa hành vi bằng test |
-| K7 | PlayPage chuyển về `/join` không kèm lý do khi `JoinRoom/not_found`; RoomLivePage vẫn hiện phòng chờ | Sửa hai trang ở đợt 9 |
+| K7 | PlayPage chuyển về `/join` không kèm lý do khi `JoinRoom/not_found`; RoomLivePage vẫn hiện phòng chờ | Đã sửa hai trang ở đợt 9 |
 | K8 | `User.TotalXp` ghi "chỉ tăng"; `CLAUDE.md:60`, `PracticeAnswer.cs`, `XpInvariant.cs` ghi bất biến hai nguồn | Sửa cả bốn chỗ cùng đợt với migration |
 
 ## User Scenarios & Testing
@@ -140,7 +140,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - **SC-003**: Bất biến Xu và XP đúng sau mọi thao tác admin, kể cả khi chạy đồng thời.
 - **SC-004**: Không thao tác thất bại nào để lại nhật ký; không thao tác thành công nào thiếu nhật ký.
 - **SC-005**: Cùng một RequestId chỉ đổi dữ liệu tối đa một lần.
-- **SC-006**: Mỗi mutation M1–M33 làm đỏ đúng test nêu trong `plan.md`; khôi phục code thì test xanh lại.
+- **SC-006**: Mỗi mutation M1–M47 làm đỏ đúng test nêu trong `plan.md`; khôi phục code thì test xanh lại.
 
 ## Ảnh hưởng khi XP giảm
 - `LevelCalculator` là hàm thuần theo tổng XP nên tự trả cấp thấp hơn; không cần sửa công thức.

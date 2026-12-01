@@ -6,7 +6,7 @@ import { AppHeader } from './AppHeader'
 import type { AuthContextValue } from './AuthProvider'
 import { AuthContext } from './authContext'
 
-const USER = { id: 'u1', email: 'a@b.c', displayName: 'Alice' }
+const USER = { id: 'u1', email: 'a@b.c', displayName: 'Alice', role: 'user' as const }
 
 function renderHeader(auth: Partial<AuthContextValue>, current?: 'practice' | 'shop') {
   const value = { user: null, isLoading: false, logout: vi.fn(), ...auth } as unknown as AuthContextValue

@@ -12,7 +12,7 @@ import source from './SiteFooter.tsx?raw'
 
 vi.mock('../../api/auth', () => ({ getMe: vi.fn(), login: vi.fn(), register: vi.fn() }))
 
-const USER = { id: 'u1', email: 'a@b.c', displayName: 'Alice' }
+const USER = { id: 'u1', email: 'a@b.c', displayName: 'Alice', role: 'user' as const }
 const AUTH: AuthResponse = { token: 'jwt', expiresAt: new Date(Date.now() + 60_000).toISOString(), user: USER }
 
 function renderFooter() {

@@ -233,21 +233,30 @@ Tách hai lần push: **4a** (T022 và phần Danh sách của T025), **4b** (ph
     - **M33a**: lần đầu, test tích hợp dừng ở bước kiểm mã 401 nên **chưa chứng minh được** phần log. Đã kiểm log trước rồi chạy lại: đỏ vì có đúng dòng Error của `JwtBearerHandler`, kèm mã 499. Unit test cũng đỏ.
     - **M33b**: đỏ unit test và test HTTP (401 thay vì 500). **M33c**: chỉ đỏ unit test, vì endpoint cần đăng nhập vẫn trả 401. **M33d**: chỉ đỏ unit test về DB lỗi.
   - Trên code cuối: backend 829/829, frontend 471/471, 0 bỏ qua (chạy trên máy).
-- [ ] T054 Cập nhật `README.md`: tính năng, thứ tự migration rồi deploy, SQL cấp/thu quyền, hạn chế chính. **Checkpoint**: commit `feat: thống kê quản trị và hướng dẫn triển khai`, push, CI xanh. (QĐ3a, QĐ7)
+- [x] T054 Cập nhật `README.md`: tính năng, thứ tự migration rồi deploy, SQL cấp/thu quyền, hạn chế chính. **Checkpoint**: commit `feat: thống kê quản trị và hướng dẫn triển khai`, push, CI xanh. (QĐ3a, QĐ7)
+  - CI #127 xanh trên `035b014` (người dùng xác nhận); 829/829 test xanh, 0 bỏ qua (chạy trên máy). Chưa chạy SQL production và chưa merge. Thứ tự đã chốt: đợt 9 → đợt 10 → người dùng chạy SQL production → merge.
 
 ## Đợt 9: Frontend cho phiên đăng nhập và phòng
 
-- [ ] T055 Thêm `role` vào `AuthUser`, sửa dữ liệu mẫu trong test. Thêm `AdminRoute` và link trong `AppHeader` (điện thoại và desktop). Đợt này chưa đăng ký route `/admin`, nên **chưa hiện link** để tránh dẫn tới trang trống; hiện link ở T060. (QĐ6, C11)
-- [ ] T056 `LoginPage` hiện thông báo riêng cho `ACCOUNT_LOCKED`. Khi host kết nối thất bại, gọi `getMe()` như `plan.md` mô tả; không gọi với người chơi dùng `sessionToken`. Nhận biết `invoke` bị từ chối bằng đuôi `HubException: ACCOUNT_REJECTED` (hàm thuần, có test), và sửa các chỗ đang coi mọi lỗi `invoke` là "Mất kết nối", gồm cả `JoinRoom` sau khi tự kết nối lại chưa có `catch`. (QĐ2, Đ2)
-- [ ] T057 Khi phòng bị xóa, PlayPage chuyển về `/join` kèm thông báo; RoomLivePage hiện thông báo và link về `/dashboard`, kể cả khi đã có `RoomState`. Phần nhận biết lỗi là hàm thuần trong `sessionErrors.ts`. (QĐ3c)
-- [ ] T058 Test Vitest: `sessionErrors.test.ts` (chỉ `JoinRoom/not_found` được coi là phòng bị xóa); `LoginPage` với `ACCOUNT_LOCKED`; `PlayPage` và `RoomLivePage` khi phòng bị xóa; `GameConnectionProvider`: host lỗi kết nối → gọi `getMe()`, 401 → phiên bị xóa, lỗi mạng → vẫn thử lại, người chơi → không gọi `getMe()`; `AdminRoute` với user thường, admin và phiên cũ thiếu `role`. (QĐ2, QĐ3c, QĐ6)
+**Chứng minh chuỗi lỗi trước khi code**: `@microsoft/signalr` 10.0.11 thật (Node 24) nối tới backend thật trên DB dev, với một tài khoản thử mới bị khóa bằng SQL. `JoinRoom`, `StartGame`, `EndQuestion` và `NextQuestion` của chủ phòng đều ra đúng chuỗi ghi trong `plan.md`. `/api/auth/me` trả 401, đăng nhập lại trả 403 `ACCOUNT_LOCKED`. Đã xóa phòng và tài khoản thử (phòng trước, user sau); `SELECT` lại ra 0 dòng cho cả hai. Không cần sửa backend hay migration.
+
+- [x] T055 Thêm `role` vào `AuthUser`, sửa dữ liệu mẫu trong test. Thêm `AdminRoute` (đợt 10 mới dùng). Link trong `AppHeader` (điện thoại và desktop) **dời sang T060**, thêm cùng lúc với route `/admin`, để không có code thừa. (QĐ6, C11)
+- [x] T056 `LoginPage` hiện thông báo riêng cho `ACCOUNT_LOCKED`. Khi host kết nối thất bại, gọi `getMe()` như `plan.md` mô tả; không gọi với người chơi dùng `sessionToken`. Nhận biết `invoke` bị từ chối bằng đuôi `HubException: ACCOUNT_REJECTED` (hàm thuần, có test), và sửa các chỗ đang coi mọi lỗi `invoke` là "Mất kết nối", gồm cả `JoinRoom` sau khi tự kết nối lại chưa có `catch`. Phần kiểm tài khoản tách ra hook `useHostAccountCheck` (mỗi lúc một lời gọi). Sửa thêm một lỗi có sẵn: rớt mạng giữa lần `JoinRoom` đầu không còn báo mất kết nối khi client vẫn đang tự nối lại. (QĐ2, Đ2)
+- [x] T057 Khi phòng bị xóa, PlayPage chuyển về `/join` kèm thông báo; RoomLivePage hiện thông báo và link về `/dashboard`, kể cả khi đã có `RoomState`. Phần nhận biết lỗi là hàm thuần trong `sessionErrors.ts`. Mã phòng sai hoặc phòng của người khác cũng ra `JoinRoom/not_found`, nên `RoomLivePage` hiện cùng màn này, không còn nút "Thử lại". (QĐ3c)
+- [x] T058 Test Vitest: `sessionErrors.test.ts` (chỉ `JoinRoom/not_found` được coi là phòng bị xóa); `LoginPage` với `ACCOUNT_LOCKED`; `PlayPage` và `RoomLivePage` khi phòng bị xóa; `GameConnectionProvider`: host lỗi kết nối → gọi `getMe()`, 401 → phiên bị xóa, lỗi mạng → vẫn thử lại, người chơi → không gọi `getMe()`; `AdminRoute` với user thường, admin và phiên cũ thiếu `role`. (QĐ2, QĐ3c, QĐ6)
+  - Test dùng kết nối SignalR giả (`realtime/fakeHubConnection.ts`). Riêng `hostAccountSession.test.tsx` dùng `AuthProvider`, `ProtectedRoute` và API client thật, chỉ giả lập `fetch` và SignalR, để kiểm phiên thật sự bị xóa hoặc được giữ. `gameActionErrors.test.tsx` kiểm cả ba màn gọi `invoke`. Một ca của `gameScreen.test.ts` (`not_found` → `joinError`) đổi thành `roomDeleted` theo T057.
+  - Mutation **M34–M47** (mỗi lần chạy 148 test): mutation nào cũng đỏ ở test mong đợi. Sau mỗi lần, đúng file bị sửa được khôi phục và mã băm của cả 10 file đều khớp.
+    - **M36**: lần đầu test chỉ đỏ ở bước kiểm `getMe()`, **chưa chứng minh được** phần promise không ai xử lý. Lý do: `vi.fn()` tự gắn `.then` vào promise nó trả về, nên Node coi promise đã được xử lý. Đã cho kết nối giả trả promise riêng, kiểm phần này trước và chạy lại bản gốc (148/148 xanh). Lần hai test đỏ đúng chỗ, và Vitest cũng báo "Unhandled Rejection". M34, M35, M38, M39, M43, M44b và M47 đã chạy **trước** khi sửa kết nối giả và không chạy lại.
+    - Các mutation làm đỏ nhiều test: **M34b** (14), **M43b** (9), **M43a** (5), **M38a** (4), **M44b** (4).
+  - Skill giao diện: `lint.mjs` 0 FAIL, 0 WARN. `inspect.mjs` chạy trên `/login` của bản build: 0 FAIL, 1 WARN (hai thẻ cao lệch nhau; đợt này không sửa bố cục trang đó). Chưa chạy `inspect.mjs` cho màn phòng bị xóa vì cần backend và phòng thật.
+  - Trên code cuối: frontend 530/530 (471 test cũ: 470 giữ nguyên, 1 ca đổi theo T057; thêm 60), backend 829/829, 0 bỏ qua (chạy trên máy).
 - [ ] T059 **Checkpoint**: commit `feat: giao diện xử lý tài khoản bị khóa và phòng bị xóa`, push, CI xanh.
 
 ## Đợt 10: Trang `/admin`
 
 Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọc của T061), **10b** (phần còn lại).
 
-- [ ] T060 Thêm API client, kiểu dữ liệu và hook TanStack Query (`retry: false` cho mutation, làm mới danh sách liên quan và nhật ký sau khi ghi). Thêm trang `/admin`, đăng ký route và **hiện link** cho admin. (QĐ6)
+- [ ] T060 Thêm API client, kiểu dữ liệu và hook TanStack Query (`retry: false` cho mutation, làm mới danh sách liên quan và nhật ký sau khi ghi). Thêm trang `/admin`, đăng ký route (`ProtectedRoute` bọc `AdminRoute`) và **thêm link** trong `AppHeader`, chỉ hiện với admin, ở cả menu điện thoại và thanh desktop. (QĐ6)
 - [ ] T061 Làm bốn phần: thống kê; danh sách/tìm user; tra cứu và xóa phòng; nhật ký. Phần nào cũng đủ ba trạng thái tải/lỗi/rỗng; gặp 403 thì báo mất quyền. Khóa, mở khóa, xóa phòng và chỉnh Xu/XP đều có bước xác nhận; ẩn nút khóa và chỉnh số dư ở dòng của chính mình. RequestId sinh khi mở hộp thoại; `duplicate_request` báo là đã ghi nhận. Dùng token có sẵn, mỗi component không quá ~150 dòng. (QĐ3, QĐ6, C9)
 - [ ] T062 Test Vitest:
   - `adminAdjustment.test.ts`: kiểm `delta` và ghi chú ở các giá trị biên.
@@ -375,5 +384,14 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 | M31 | Tráo số phòng `Draft` và `Lobby` | Đợt 8 | T050 `Stats_RoomsByStatus_AllFourPresent` |
 | M32 | Endpoint hở quyền, bỏ rate limit hoặc ngoài danh sách | Đợt 8 | T051 `AdminEndpoints_AllRequireAdminPolicyAndRateLimit` |
 | M33 | Xử lý sai khi client hủy request | Đợt 8 | `AccountAccessItemsTests`, `AccountAccessCancellationTests` (xem Việc treo) |
+| M34 | Nhận biết sai tài khoản bị từ chối | T058 | `sessionErrors.test.ts` |
+| M35–M36 | Xử lý sai lỗi `JoinRoom` (lần đầu và sau khi nối lại) | T058 | `GameConnectionProvider.test.tsx`, nhóm `JoinRoom` |
+| M37–M40 | Gọi `getMe()` sai người, sai lúc hoặc chồng nhau | T058 | `GameConnectionProvider.test.tsx` |
+| M41 | Lỗi nào của `getMe()` cũng xóa phiên | T058 | `hostAccountSession.test.tsx` |
+| M42 | Bị từ chối nhưng báo mất kết nối | T058 | `gameActionErrors.test.tsx` |
+| M43–M44 | Nhận biết hoặc hiển thị sai khi phòng bị xóa | T058 | `sessionErrors.test.ts`, `gameScreen.test.ts`, `PlayPage.test.tsx`, `RoomLivePage.test.tsx` |
+| M45 | Coi mọi lỗi 403 khi đăng nhập là tài khoản bị khóa | T058 | `LoginPage.test.tsx` |
+| M46 | Phiên cũ thiếu `role` vào được trang quản trị | T058 | `AdminRoute.test.tsx` |
+| M47 | Bị khóa giữa trận nhưng không kiểm tài khoản | T058 | `GameConnectionProvider.test.tsx` |
 
 Lớp có thể che từng mutation và cách test tránh bị che: xem bảng Mutation trong [plan.md](./plan.md). M3, M6 và ca đối chứng của M21 dùng cờ `internal`: test độ nhạy **xanh** khi quan sát được lỗi do mutation gây ra. Các mutation khác, và M21 khi đổi giá trị mặc định của cờ, sửa code tạm: test phải **đỏ**.

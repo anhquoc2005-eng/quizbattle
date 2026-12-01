@@ -130,7 +130,7 @@ Kiểm tra tài khoản dùng **cùng một hàm** cho REST và hub (so cả `Lo
 
 `An unexpected error occurred invoking '<Method>' on the server. HubException: ACCOUNT_REJECTED`
 
-Phần để phân biệt là `HubException: ACCOUNT_REJECTED` ở **cuối** chuỗi. Lỗi ngoài dự kiến không có phần này. Dùng chung một mã cho mọi lý do (bị khóa, lệch version, tài khoản không tồn tại); lý do cụ thể do `getMe()` và màn đăng nhập cho biết.
+Phần để phân biệt là `HubException: ACCOUNT_REJECTED` ở **cuối** chuỗi. Lỗi ngoài dự kiến không có phần này. Đợt 9 đã chứng minh chuỗi này bằng client JS thật (`@microsoft/signalr` 10.0.11 trên Node, backend thật, tài khoản bị khóa thật) với `JoinRoom` của chủ phòng, `StartGame`, `EndQuestion` và `NextQuestion`. `JoinRoom` của người chơi và `SubmitAnswer` dùng chung bộ lọc lỗi nên không chạy riêng. Đối chứng: lỗi nghiệp vụ không làm `invoke` thất bại; gọi `invoke` khi đã ngắt kết nối ra chuỗi `Cannot send data if the connection is not in the 'Connected' State.` Dùng chung một mã cho mọi lý do (bị khóa, lệch version, tài khoản không tồn tại); lý do cụ thể do `getMe()` và màn đăng nhập cho biết.
 
 **Frontend (đợt 9)**
 - *Căn cứ để gọi `getMe()` (Đ2)*, chỉ áp dụng cho **chủ phòng** (kết nối không có `sessionToken`):
@@ -141,9 +141,9 @@ Phần để phân biệt là `HubException: ACCOUNT_REJECTED` ở **cuối** ch
   | `start()` hoặc tự kết nối lại thất bại | **Không có mã nào đáng tin**: client JS không cho đọc mã HTTP của `negotiate` hay của bước bắt tay WebSocket | Gọi `getMe()` sau **mỗi** lần thất bại, không dò chuỗi lỗi |
 
   `getMe()` trả 401 thì client chung xóa phiên và về đăng nhập; kết quả khác thì không xóa phiên. Người chơi **không** gọi `getMe()`: `JoinRoom` bị từ chối thì luồng `Error/unauthorized` sẵn có đưa về `/join`, `SubmitAnswer` bị từ chối thì hiện thông báo.
-- *Phải sửa vì `invoke` giờ có thể thất bại*: lần `JoinRoom` đầu đang coi mọi lỗi là mất kết nối; `JoinRoom` sau khi tự kết nối lại chưa có `catch`; `LiveLobby`, `LiveQuestion`, `PlayQuestion` đang hiện "Mất kết nối" cho mọi lỗi của `invoke`.
-- *Kết nối bị từ chối*: `@microsoft/signalr` 10.0.11 bọc lỗi `negotiate` thành `FailedToNegotiateWithServerError`, không còn `statusCode`. Không dò chuỗi lỗi. Khi là host (không có `sessionToken`) và một lần thử thất bại (`start()` hoặc lần tự kết nối lại có `retryReason`), gọi `getMe()`. Gặp 401 thì client chung xóa phiên và `ProtectedRoute` đưa về đăng nhập; lỗi mạng/5xx thì tiếp tục thử như cũ. Không gọi `getMe()` mới khi lần trước chưa xong.
-- *Phòng bị xóa*: PlayPage chuyển về `/join` kèm `notice` là thông báo từ server. RoomLivePage thay phòng chờ bằng thông báo và link về `/dashboard`.
+- *Đã sửa vì `invoke` giờ có thể thất bại*: hai lần gọi `JoinRoom` (lần đầu và sau khi tự kết nối lại) dùng chung một hàm. Bị từ chối thì không coi là mất kết nối; nếu client đang `Reconnecting` thì để nó tự nối lại; các lỗi khác vẫn là mất kết nối. `LiveLobby`, `LiveQuestion`, `PlayQuestion` không báo "Mất kết nối" khi bị từ chối, vì sự kiện `Error` đã hiện lý do.
+- *Kết nối bị từ chối*: `@microsoft/signalr` 10.0.11 bọc lỗi `negotiate` thành `FailedToNegotiateWithServerError`, không còn `statusCode`. Không dò chuỗi lỗi. Khi là host (không có `sessionToken`) và một lần thử thất bại (`start()`, hoặc một lần tự kết nối lại), gọi `getMe()`. Với tự kết nối lại, dấu hiệu là `previousRetryCount > 0` trong chính sách thử lại. **Không** dùng `retryReason`, vì SignalR luôn truyền nó, kể cả khi vừa rớt mạng và chưa thử lại lần nào. Gặp 401 thì client chung xóa phiên và `ProtectedRoute` đưa về đăng nhập; lỗi mạng/5xx thì tiếp tục thử như cũ. Không gọi `getMe()` mới khi lần trước chưa xong.
+- *Phòng bị xóa*: PlayPage chuyển về `/join` kèm `notice` là thông báo từ server. RoomLivePage thay phòng chờ bằng thông báo và link về `/dashboard`. `getScreen` kiểm trường hợp này đầu tiên, kể cả khi đã có `RoomState` hay vừa mất kết nối. Mã phòng sai và phòng của người khác cũng ra `JoinRoom/not_found` nên dùng chung màn này; không có nút "Thử lại" vì thử lại thường không giải quyết được.
 
 ## API
 
@@ -329,7 +329,7 @@ frontend/src/
 
 ## Frontend
 - `AuthUser` có thêm `role: 'user' | 'admin'`. Phiên cũ trong `localStorage` có thể thiếu `role`; điều kiện `role === 'admin'` sẽ ẩn link cho tới khi `/api/auth/me` trả về. Sửa `role` trong `localStorage` chỉ làm hiện giao diện; server vẫn trả 403.
-- `AppHeader` thêm link ở **cả** menu điện thoại và thanh desktop. `AdminRoute` nằm trong `ProtectedRoute`; người không phải admin thấy trang không tìm thấy.
+- `AppHeader` thêm link ở **cả** menu điện thoại và thanh desktop, ở đợt 10 cùng lúc với route `/admin`. `AdminRoute` nằm trong `ProtectedRoute`; người không phải admin thấy trang không tìm thấy.
 - Gặp 403 giữa phiên vì quyền vừa bị thu: trang báo không còn quyền, không đăng xuất.
 - Khóa, mở khóa và xóa phòng dùng `ConfirmDialog` sẵn có. Chỉnh Xu/XP dùng `<dialog>` riêng có `delta`, ghi chú và bước xác nhận hiện rõ người nhận, loại và số lượng.
 - `crypto.randomUUID()` được gọi khi **mở** hộp thoại, không gọi khi bấm gửi. API này cần HTTPS hoặc `localhost`, nên thử trên điện thoại qua IP LAN bằng HTTP sẽ không chạy. Mutation đặt `retry: false`.
@@ -388,6 +388,20 @@ Mỗi mutation: test xanh → áp mutation → test nêu tên phải **đỏ đ�
 | M31 | Tráo số phòng `Draft` và `Lobby` | Hai số bằng nhau thì không thấy | `Stats_RoomsByStatus_AllFourPresent` (số lượng khác nhau, có trạng thái 0 phòng) |
 | M32 | Endpoint có `[AllowAnonymous]` (a), có `[DisableRateLimiting]` (b), hoặc endpoint thứ 10 (c) | Test 401/403 chỉ kiểm endpoint đã biết, và không kiểm rate limit của từng endpoint | `AdminEndpoints_AllRequireAdminPolicyAndRateLimit` |
 | M33 | Client hủy: không bắt lỗi (a), bỏ điều kiện `when` (b), không đặt `Rejected` (c), bắt mọi `Exception` (d) | (a) client đã đi nên chỉ thấy trong log; (c) endpoint cần đăng nhập vẫn trả 401 | (a) `ClientAbortsDuringAccessQuery_IsRejectedWithoutErrorLog`; (b) `AccessCheckCanceledWhileClientConnected_Returns500AndLogsError`; (c) `OnTokenValidated_ClientAborted_RejectsWithoutThrowing`; (d) `OnTokenValidated_DatabaseErrorWhileClientAborted_Throws` |
+| M34 | `isAccountRejected` tìm mã ở bất kỳ đâu (a), luôn trả `false` (b) | (a) chuỗi thật luôn có mã ở cuối | `sessionErrors.test.ts`: (a) mã nằm giữa chuỗi; (b) bốn chuỗi thật |
+| M35 | `JoinRoom` bị từ chối thành mất kết nối (a), bỏ kiểm `Reconnecting` (b) | (b) client thường tự nối lại sau đó | `FirstJoin_HostRejected…`, `FirstJoin_ConnectionDropsMidCall_StaysReconnecting` |
+| M36 | `JoinRoom` sau khi nối lại không có `catch` | `vi.fn()` gắn `.then` vào promise nó trả về, nên test không thấy lỗi chưa xử lý | `JoinAfterReconnect_HostRejected_ChecksAccountWithoutUnhandledRejection` (kết nối giả trả promise riêng) |
+| M37 | Người chơi cũng gọi `getMe()` | Chỉ thấy khi đếm số lời gọi | Ba test `*_Player*_NeverChecksAccount` |
+| M38 | Bỏ `getMe()` khi `start()` thất bại (a) hoặc khi nối lại thất bại (b) | Hai đường độc lập nhau | `Start_HostFailsTwice…`, `AutoReconnect_Host…` |
+| M39 | Dùng `retryReason` thay cho `previousRetryCount > 0` | Sau lần nối lại thất bại thì cả hai cùng đúng | `AutoReconnect_Host_ChecksOnlyAfterAFailedAttempt` (kiểm cả lần đầu) |
+| M40 | Bỏ giới hạn một lời gọi mỗi lúc | `getMe()` trả về nhanh thì các lời gọi không chồng nhau | `AccountCheck_OnlyOneAtATime_EvenAfterManualReconnect` |
+| M41 | Lỗi nào của `getMe()` cũng xóa phiên | Giả lập `getMe()` thì không thấy phiên thật | `StartFails_*_KeepsSessionAndKeepsRetrying` (chỉ giả lập `fetch` và SignalR) |
+| M42 | `LiveLobby` (a), `LiveQuestion` (b), `PlayQuestion` (c) coi bị từ chối là mất kết nối | Ba component tách biệt | `gameActionErrors.test.tsx` |
+| M43 | `isRoomDeleted` bỏ kiểm `method` (a) hoặc `code` (b) | | `sessionErrors.test.ts` |
+| M44 | `PlayPage` không kèm thông báo (a); chỉ nhận phòng bị xóa khi chưa có `RoomState` (b) | (b) `PlayPage` vẫn về `/join` nhờ `shouldDiscardSession` | `PlayPage.test.tsx`; `RoomLivePage.test.tsx` và `gameScreen.test.ts` |
+| M45 | `LoginPage` nhận biết bằng mã 403 | `ACCOUNT_LOCKED` cũng là 403 | `LoginPage_Other403_ShowsServerTitleNotLockedMessage` |
+| M46 | `AdminRoute` chỉ chặn khi `role === 'user'` | User thường vẫn bị chặn | `AdminRoute_phiên cũ thiếu role_ShowsNotFound` |
+| M47 | Ba lệnh của chủ phòng không gọi `getMe()` | Lỗi vẫn được ném lại và sự kiện `Error` vẫn hiện | Ba test `*_HostRejected_ChecksAccountAndRethrows` |
 
 **Cách đếm `40P01`**: `DeadlockCounter` nghe `AppDomain.FirstChanceException`. Câu `SELECT … FOR UPDATE` nhiều dòng khóa dần từng dòng, nên `40P01` có thể nổ lúc đọc kết quả (`NpgsqlDataReader.Read`). `DbCommandInterceptor.CommandFailed` không thấy lỗi này, vì vậy bộ đếm cũ ở đợt 4 có thể báo 0 dù có deadlock. Test đối chứng cố tình tạo deadlock để kiểm chính bộ đếm.
 

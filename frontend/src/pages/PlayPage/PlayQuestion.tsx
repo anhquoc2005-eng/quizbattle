@@ -4,6 +4,7 @@ import { Leaderboard } from '../../components/Leaderboard'
 import { NextQuestionIn } from '../../components/NextQuestionIn'
 import type { GameState } from '../../realtime/gameReducer'
 import { getRemainingMs } from '../../realtime/serverTime'
+import { isAccountRejected } from '../../realtime/sessionErrors'
 import { useGameConnection } from '../../realtime/useGameConnection'
 import { useTick } from '../../realtime/useTick'
 
@@ -29,9 +30,9 @@ export function PlayQuestion({ state }: { state: GameState }) {
     setOfflineQuestionId(null)
     try {
       await submitAnswer(question.questionId, index)
-    } catch {
-      // invoke chỉ ném khi kết nối không ở trạng thái Connected (lỗi nghiệp vụ đã về qua sự kiện Error).
-      setOfflineQuestionId(question.questionId)
+    } catch (error) {
+      // Lỗi nghiệp vụ về qua sự kiện Error. invoke chỉ ném khi mất kết nối, hoặc khi tài khoản bị từ chối (Error đã hiện lý do).
+      if (!isAccountRejected(error)) setOfflineQuestionId(question.questionId)
     } finally {
       setSubmitting(false)
     }

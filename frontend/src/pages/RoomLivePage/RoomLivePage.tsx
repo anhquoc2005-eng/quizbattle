@@ -52,6 +52,17 @@ function RoomLivePageContent() {
       <main className="col pt-6 pb-12">
         {screen === 'connecting' && <p className="text-muted">Đang kết nối…</p>}
 
+        {screen === 'roomDeleted' && (
+          <div className="card grid justify-items-start gap-4">
+            <p className="text-negative" role="alert">
+              {lastError?.message}
+            </p>
+            <Link className="btn btn-primary" to="/dashboard">
+              Về Phòng của tôi
+            </Link>
+          </div>
+        )}
+
         {screen === 'joinError' && lastError?.code === 'unauthorized' && (
           <div className="card grid justify-items-start gap-4">
             <p className="text-negative" role="alert">

@@ -39,6 +39,9 @@ export function LoginPage() {
       } else if (error.status === 429) {
         setFieldErrors({})
         setFormError('Thử quá nhiều lần, đợi 1 phút.')
+      } else if (error.problem?.code === 'ACCOUNT_LOCKED') {
+        setFieldErrors({})
+        setFormError('Tài khoản đã bị khóa nên không đăng nhập được. Vui lòng liên hệ quản trị viên.')
       } else {
         setFieldErrors({})
         setFormError(error.problem?.title ?? 'Có lỗi xảy ra.')

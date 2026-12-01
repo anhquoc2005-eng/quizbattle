@@ -1,20 +1,29 @@
 import { useState, type FormEvent } from 'react'
+import { deleteAdminRoom } from '../../api/admin'
 import { describeAdminError } from '../../api/adminErrors'
 import { ApiError } from '../../api/apiError'
+import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ErrorRetry } from '../../components/ErrorRetry'
 import { FormField } from '../../components/FormField'
 import { useAdminRoom } from '../../hooks/useAdmin'
-import type { AdminRoom } from '../../types/admin'
-import { ROOM_STATUS_LABEL } from '../../types/room'
+import { useAdminWrite } from '../../hooks/useAdminWrite'
 import { validateRoomCode } from '../../validation/joinForm'
-import { formatDateTime } from './adminFormat'
+import { RoomDetails } from './RoomDetails'
+import { WriteResult } from './WriteResult'
 
-/** Tra cứu đúng một phòng theo mã; không có danh sách phòng. */
+/** Tra cứu và xóa đúng một phòng theo mã; không có danh sách phòng. */
 export function AdminRooms() {
   const [input, setInput] = useState('')
   const [inputError, setInputError] = useState<string>()
   const [code, setCode] = useState<string | null>(null)
+  // Mã phòng lúc mở hộp xóa, không đổi theo phần tra cứu.
+  const [target, setTarget] = useState('')
   const query = useAdminRoom(code)
+  const write = useAdminWrite<string>({
+    send: deleteAdminRoom,
+    describeDone: (deleted) => `Đã xóa phòng ${deleted}.`,
+    onApplied: () => setCode(null),
+  })
   const notFound = query.error instanceof ApiError && query.error.status === 404
 
   function handleLookup(event: FormEvent) {
@@ -25,6 +34,11 @@ export function AdminRooms() {
     if (error) return
     if (next === code) void query.refetch()
     else setCode(next)
+  }
+
+  function openDelete(roomCode: string) {
+    setTarget(roomCode)
+    write.open()
   }
 
   return (
@@ -43,24 +57,24 @@ export function AdminRooms() {
         <p className="mt-4 rounded-[14px] border border-dashed border-control p-5 text-muted">Không tìm thấy phòng {code}.</p>
       )}
       {query.isError && !notFound && <ErrorRetry message={describeAdminError(query.error)} onRetry={() => void query.refetch()} />}
-      {query.isSuccess && <RoomDetails room={query.data} />}
-    </section>
-  )
-}
+      {query.isSuccess && <RoomDetails room={query.data} disabled={write.isBusy} onDelete={() => openDelete(query.data.code)} />}
 
-function RoomDetails({ room }: { room: AdminRoom }) {
-  return (
-    <div className="mt-4 grid min-w-0 gap-1">
-      <p className="flex min-w-0 items-baseline gap-3">
-        <span className="shrink-0 font-semibold tabular-nums text-accent">{room.code}</span>
-        <span className="name-wrap font-semibold">{room.topic}</span>
-      </p>
-      <p className="name-truncate text-muted" title={room.hostDisplayName}>
-        Chủ phòng: {room.hostDisplayName}
-      </p>
-      <p className="tabular-nums text-muted">
-        {ROOM_STATUS_LABEL[room.status]}, {room.playerCount} người chơi, tạo lúc {formatDateTime(room.createdAt)}
-      </p>
-    </div>
+      <ConfirmDialog
+        open={write.isOpen}
+        title={`Xóa phòng ${target}`}
+        message="Xóa phòng cùng câu hỏi, người chơi và câu trả lời trong trận. Không hoàn tác được. Xu và XP đã nhận vẫn giữ nguyên."
+        confirmLabel={write.isPending ? 'Đang gửi…' : 'Xóa phòng'}
+        pending={write.isPending}
+        onConfirm={() => write.submit(target)}
+        onCancel={write.close}
+      >
+        {write.dialogError && (
+          <p className="text-negative" role="alert">
+            {write.dialogError}
+          </p>
+        )}
+      </ConfirmDialog>
+      <WriteResult notice={write.pageNotice} error={write.pageError} onDismiss={write.reset} />
+    </section>
   )
 }

@@ -16,8 +16,11 @@ export function AdminPage() {
     <>
       <AppHeader current="admin" />
 
-      {/* Mọi nút trong trang, kể cả trong hộp thoại, cao ít nhất 44px. Không dùng min-h-11: 1rem ở đây là 14px nên chỉ được 38.5px. */}
-      <main className="col grid gap-3.5 py-6 pb-12 [&_.btn]:min-h-[44px]">
+      {/*
+        Mọi nút trong trang, kể cả trong hộp thoại, cao ít nhất 44px. Không dùng min-h-11: 1rem ở đây là 14px nên chỉ được
+        38.5px. .btn-ghost không có kiểu disabled chung nên đặt luôn ở đây.
+      */}
+      <main className="col grid gap-3.5 py-6 pb-12 [&_.btn]:min-h-[44px] [&_.btn-ghost:disabled]:cursor-not-allowed [&_.btn-ghost:disabled]:text-faint">
         <h1>Quản trị</h1>
         {revoked ? (
           <section className="card grid justify-items-start gap-4">

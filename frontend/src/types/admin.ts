@@ -42,6 +42,13 @@ export interface AdminRoom {
   createdAt: string
 }
 
+/** Một lần chỉnh số dư. kind là phần đầu của đường dẫn (coin-adjustments, xp-adjustments), không nằm trong body. */
+export interface AdminAdjustment {
+  kind: 'coin' | 'xp'
+  delta: number
+  note: string
+}
+
 export type AdminActionType = 'lock_user' | 'unlock_user' | 'delete_room' | 'adjust_coins' | 'adjust_xp'
 
 /** Khớp AdminActionDto. Người bị tác động chỉ có id vì tài khoản có thể đã bị xóa. */

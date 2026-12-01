@@ -133,7 +133,7 @@ Người có tài khoản ôn lại các phòng đã chơi xong tại `/practice
 
 ## Quản trị
 
-API `/api/admin/*` (giao diện `/admin` chưa có) cho admin xem thống kê và nhật ký, tìm, khóa và mở khóa tài khoản, chỉnh Xu/XP kèm ghi chú, tra cứu và xóa phòng (trừ phòng đang thi đấu).
+Trang `/admin` (API `/api/admin/*`, link chỉ hiện với admin) cho admin xem thống kê và nhật ký, tìm, khóa và mở khóa tài khoản, chỉnh Xu/XP kèm ghi chú, tra cứu và xóa phòng (trừ phòng đang thi đấu).
 
 - **Quyền**: cột `Users."Role"`, đọc từ database ở mỗi request chứ không nằm trong JWT, nên cấp hoặc thu quyền có hiệu lực ngay. Không có API cấp quyền, chỉ dùng SQL (xem dưới). Ẩn danh nhận 401, người dùng thường nhận 403; giới hạn 60 request/phút mỗi admin.
 - **Khóa tài khoản** có hiệu lực ngay ở request kế tiếp nhờ `LockedAt` và `TokenVersion`. Mở khóa không làm token cũ dùng lại được, người dùng phải đăng nhập lại.

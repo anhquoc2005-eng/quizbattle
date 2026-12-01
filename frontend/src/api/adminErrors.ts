@@ -10,7 +10,20 @@ export function isForbidden(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403
 }
 
+// Câu mặc định của 502/503 nói về dịch vụ AI; ở trang quản trị, hai mã này đến từ proxy hoặc máy chủ.
+const SERVER_BUSY = 'Máy chủ đang bận, thử lại sau ít phút.'
+
 export function describeAdminError(error: unknown): string {
   const code = error instanceof ApiError ? error.problem?.code : undefined
-  return (code && ADMIN_ERROR_MESSAGES[code]) || describeApiError(error)
+  return (code && ADMIN_ERROR_MESSAGES[code]) || describeApiError(error, { 502: SERVER_BUSY, 503: SERVER_BUSY })
+}
+
+/** Server đã ghi nhận requestId này từ lần gửi trước (lần đó mất phản hồi). Không phải thất bại. */
+export function isDuplicateRequest(error: unknown): boolean {
+  return error instanceof ApiError && error.problem?.code === 'duplicate_request'
+}
+
+/** Mất mạng hoặc lỗi 5xx: không biết server đã áp dụng thao tác hay chưa. */
+export function isUncertain(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status >= 500
 }

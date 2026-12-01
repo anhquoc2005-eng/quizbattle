@@ -256,16 +256,25 @@ Tách hai lần push: **4a** (T022 và phần Danh sách của T025), **4b** (ph
 
 Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọc của T061), **10b** (phần còn lại).
 
-- [ ] T060 Thêm API client, kiểu dữ liệu và hook TanStack Query (`retry: false` cho mutation, làm mới danh sách liên quan và nhật ký sau khi ghi). Thêm trang `/admin`, đăng ký route (`ProtectedRoute` bọc `AdminRoute`) và **thêm link** trong `AppHeader`, chỉ hiện với admin, ở cả menu điện thoại và thanh desktop. (QĐ6)
-- [ ] T061 Làm bốn phần: thống kê; danh sách/tìm user; tra cứu và xóa phòng; nhật ký. Phần nào cũng đủ ba trạng thái tải/lỗi/rỗng; gặp 403 thì báo mất quyền. Khóa, mở khóa, xóa phòng và chỉnh Xu/XP đều có bước xác nhận; ẩn nút khóa và chỉnh số dư ở dòng của chính mình. RequestId sinh khi mở hộp thoại; `duplicate_request` báo là đã ghi nhận. Dùng token có sẵn, mỗi component không quá ~150 dòng. (QĐ3, QĐ6, C9)
+- [x] T060 Thêm API client, kiểu dữ liệu và hook TanStack Query (`retry: false` cho mutation, làm mới danh sách liên quan và nhật ký sau khi ghi). Thêm trang `/admin`, đăng ký route (`ProtectedRoute` bọc `AdminRoute`) và **thêm link** trong `AppHeader`, chỉ hiện với admin, ở cả menu điện thoại và thanh desktop. (QĐ6)
+- [x] T061 Làm bốn phần: thống kê; danh sách/tìm user; tra cứu và xóa phòng; nhật ký. Phần nào cũng đủ ba trạng thái tải/lỗi/rỗng; gặp 403 thì báo mất quyền. Khóa, mở khóa, xóa phòng và chỉnh Xu/XP đều có bước xác nhận; ẩn nút khóa và chỉnh số dư ở dòng của chính mình. RequestId sinh khi mở hộp thoại; `duplicate_request` báo là đã ghi nhận. Dùng token có sẵn, mỗi component không quá ~150 dòng. (QĐ3, QĐ6, C9)
   - Phần xem (10a) đã xong: bốn phần của trang, tìm, phân trang, tra cứu phòng và báo mất quyền. Báo mất quyền suy ra từ cache của TanStack Query và không đăng xuất. Phần ghi làm ở 10b.
   - Mutation **M48–M54** (mỗi lần chạy 53 test): mutation nào cũng đỏ đúng test, đúng lý do; sau mỗi lần, mã băm của cả 9 file đều khớp. Riêng **M50b** (báo mất quyền làm React cảnh báo khi bấm "Kiểm tra lại") lần đầu **vẫn xanh** vì bước kiểm `console.error` đặt nhầm test. Đã chuyển sang đúng test; bản gốc xanh 53/53 và chạy lại M50b thì đỏ.
 - [x] T061b `PlayPage` luôn kèm lý do của server khi đưa người chơi về `/join`. Tài khoản bị khóa, phiên sai và sai phòng dùng chung mã `unauthorized`, chỉ khác câu thông báo. Test `JoinUnauthorized_GoesToJoinWithoutNotice` đổi thành 3 ca `JoinUnauthorized_GoesToJoinWithServerReason` (M54). (QĐ2)
-- [ ] T062 Test Vitest:
+- [x] T062 Test Vitest:
   - `adminAdjustment.test.ts`: kiểm `delta` và ghi chú ở các giá trị biên.
   - `AdminPage` và các phần con: tải, lỗi, rỗng, có dữ liệu, 403; link chỉ hiện với admin ở cả điện thoại và desktop.
   - Hộp thoại: chưa xác nhận thì không gọi API; nút bị khóa khi đang gửi; gửi lại khi hộp thoại còn mở dùng **cùng** RequestId; đóng rồi mở lại dùng RequestId **mới**; `duplicate_request` báo đã ghi nhận và tải lại dữ liệu; lỗi 409 khác được hiển thị; mutation không tự gửi lại. (QĐ6, C9)
-- [ ] T063 Kiểm tay ở 375px và desktop, gồm cả dùng bàn phím. Chạy `lint.mjs` và `inspect.mjs` của skill giao diện nếu có trên máy và sửa hết FAIL; nếu không chạy được thì báo rõ. **Checkpoint cuối**: rà bảng đối chiếu, commit `feat: trang quản trị`, push, CI xanh. **Không merge** cho tới khi người dùng xác nhận đã chạy migration production. (QĐ6, QĐ7)
+  - Mutation **M55–M66** (22 thay đổi, mỗi lần chạy 86 test): cuối cùng mutation nào cũng đỏ đúng test, đúng lý do; sau mỗi lần, mã băm của cả 15 file đều khớp. Có bốn chỗ phải làm lại:
+    - **M59b** lần đầu **vẫn xanh**: TanStack Query gọi hàm gửi trễ một nhịp, nên kiểm "chưa gửi" ngay sau cú bấm thì luôn đúng. Đã cho mọi bước kiểm này chờ một nhịp (`expectNotSent`), bản gốc xanh 86/86 và M59b đỏ.
+    - **M59a** và **M65** cũng bị ảnh hưởng: lần đầu không đỏ ở bước "chưa gửi" như thiết kế. Chạy lại thì đỏ đúng bước đó.
+    - **M61b** lần đầu đỏ ở câu thông báo, chưa tới bước kiểm nút bị khóa. Đã kiểm nút trước và chạy lại.
+    - **M66** lần đầu sửa nhầm, làm mất dấu cách giữa hai class nên đo ra 36px. Sửa đúng thì Chrome đo ra 38,5px.
+- [ ] T063 Kiểm tay ở 375px và desktop, gồm cả dùng bàn phím. Chạy `lint.mjs` và `inspect.mjs` của skill giao diện nếu có trên máy và sửa hết FAIL; nếu không chạy được thì báo rõ. **Checkpoint cuối**: rà bảng đối chiếu, commit `feat: trang quản trị`, push, CI xanh. **Không merge** cho tới khi người dùng xác nhận đã chạy migration production. (QĐ6, QĐ7) Chưa đánh dấu vì **còn chờ CI của 10b**; các phần khác đã xong:
+  - Đo bản build bằng Chrome, với API giả, ở 320×640, 375×812, 1280×800 và 1536×695, mỗi kích thước 8 trạng thái: không tràn ngang, nút thấp nhất **44px** (`getBoundingClientRect`), hộp thoại nằm trong màn hình hoặc cuộn được tới nút cuối. Tên 50 ký tự (có dấu cách và liền khối) luôn nằm trong thẻ, trên một dòng. Thanh đầu trang đo riêng: 44px trên điện thoại, 36px trên desktop.
+  - Đo thêm thanh đầu trang từ 641 đến 1024px. Link mới làm trang tràn 13px ở 641px, nên dưới 900px khoảng cách giữa các link của admin giảm còn 12px. Ở 768px trở xuống, chữ trong link bị xuống dòng với **mọi** tài khoản (có sẵn từ trước, chưa sửa).
+  - Bàn phím và chuột: Tab đúng thứ tự, Esc đóng hộp và trả tiêu điểm về nút đã mở (cả sau khi khóa xong), Esc lần đầu không đóng hộp đang gửi, bấm đúp "Tiếp tục" không gửi.
+  - Skill giao diện: `lint.mjs --app` (13 file) và `inspect.mjs --app` đều 0 FAIL, 0 WARN.
 
 ---
 
@@ -396,5 +405,11 @@ Nếu quá 20 phút, tách thành hai lần push: **10a** (T060 và phần đọ
 | M45 | Coi mọi lỗi 403 khi đăng nhập là tài khoản bị khóa | T058 | `LoginPage.test.tsx` |
 | M46 | Phiên cũ thiếu `role` vào được trang quản trị | T058 | `AdminRoute.test.tsx` |
 | M47 | Bị khóa giữa trận nhưng không kiểm tài khoản | T058 | `GameConnectionProvider.test.tsx` |
+| M48–M51 | Link, route và báo mất quyền hoạt động sai | Đợt 10a | `AppHeader.test.tsx`, `App.admin.test.tsx` |
+| M52–M53 | Tìm mới không về trang 1; tên dài không bị cắt gọn | Đợt 10a | `AdminPage.test.tsx` |
+| M54 | `PlayPage` bỏ lý do của server | Đợt 10a | `PlayPage.test.tsx` |
+| M55–M62, M64–M65 | Hộp thoại ghi và các nút mở thao tác hoạt động sai | Đợt 10b | `adminWrites.test.tsx` |
+| M63 | Kiểm số lượng và ghi chú sai | Đợt 10b | `adminAdjustment.test.ts` |
+| M66 | Nút thấp hơn 44px | Đợt 10b | `AdminPage.test.tsx` và số đo bằng Chrome |
 
 Lớp có thể che từng mutation và cách test tránh bị che: xem bảng Mutation trong [plan.md](./plan.md). M3, M6 và ca đối chứng của M21 dùng cờ `internal`: test độ nhạy **xanh** khi quan sát được lỗi do mutation gây ra. Các mutation khác, và M21 khi đổi giá trị mặc định của cờ, sửa code tạm: test phải **đỏ**.

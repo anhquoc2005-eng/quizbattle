@@ -324,16 +324,21 @@ backend/
 frontend/src/
   api/admin.ts, types/admin.ts, hooks/useAdmin*.ts, validation/adminAdjustment.ts
   components/AdminRoute.tsx
-  pages/AdminPage/ (AdminPage, AdminStats, AdminUsers, AdminRoomDelete, AdminActions, AdjustDialog)
+  pages/AdminPage/ (AdminPage, AdminStats, AdminUsers, AdminUserRow, AdminRooms, RoomDetails, AdminActions, LockDialog, AdjustDialog, WriteResult, Pager)
 ```
 
 ## Frontend
 - `AuthUser` có thêm `role: 'user' | 'admin'`. Phiên cũ trong `localStorage` có thể thiếu `role`; điều kiện `role === 'admin'` sẽ ẩn link cho tới khi `/api/auth/me` trả về. Sửa `role` trong `localStorage` chỉ làm hiện giao diện; server vẫn trả 403.
 - `AppHeader` thêm link ở **cả** menu điện thoại và thanh desktop, ở đợt 10 cùng lúc với route `/admin`. `AdminRoute` nằm trong `ProtectedRoute`; người không phải admin thấy trang không tìm thấy.
 - Gặp 403 giữa phiên vì quyền vừa bị thu: trang báo không còn quyền, không đăng xuất.
-- Khóa, mở khóa và xóa phòng dùng `ConfirmDialog` sẵn có. Chỉnh Xu/XP dùng `<dialog>` riêng có `delta`, ghi chú và bước xác nhận hiện rõ người nhận, loại và số lượng.
+- Mọi thao tác ghi dùng `ConfirmDialog` sẵn có, thêm `children` (ô nhập, lỗi) và khóa cả nút Hủy khi đang gửi. `AdjustDialog` có hai bước: nhập, rồi xem lại người nhận, loại, số lượng và ghi chú. Chỉ bước hai mới gửi; cú bấm thứ hai của một lần bấm đúp vào "Tiếp tục" bị bỏ qua.
+- `useAdminWrite` quản lý một hộp thoại từ lúc mở tới lúc có kết quả. Khi có thao tác đang gửi, mọi nút mở thao tác ghi đều bị khóa, kể cả khi trình duyệt đã tự đóng hộp. Kết quả hiện trên trang sau khi hộp đóng.
+- **Chưa rõ kết quả** (lỗi mạng hoặc 5xx): khóa sửa nội dung tới khi đóng hộp, kể cả khi lần gửi lại nhận 409 hay 429; chỉ cho gửi lại y nguyên hoặc hủy. Nếu cho sửa rồi gửi cùng RequestId, server sẽ trả `duplicate_request` và admin tưởng nội dung mới đã được áp dụng. Hủy xong, trang vẫn nhắc xem nhật ký.
+- Mutation đặt `networkMode: 'always'`. Mặc định TanStack Query chờ có mạng rồi tự gửi, khi đó thao tác có thể chạy sau khi admin đã bỏ đi.
+- Nút trong nội dung trang và trong hộp thoại cao ít nhất 44px ở mọi kích thước, nhờ một class trên `<main>`: `[&_.btn]:min-h-[44px]`. Không dùng `min-h-11`, vì `html` đặt cỡ chữ 14px nên class này chỉ cho 38.5px. Thanh đầu trang giữ 36px trên desktop theo CLAUDE.md.
+- Báo mất quyền đọc từ cache của TanStack Query, qua `notifyManager.batchCalls` để không cập nhật trang giữa lúc render.
 - `crypto.randomUUID()` được gọi khi **mở** hộp thoại, không gọi khi bấm gửi. API này cần HTTPS hoặc `localhost`, nên thử trên điện thoại qua IP LAN bằng HTTP sẽ không chạy. Mutation đặt `retry: false`.
-- Khi gặp `duplicate_request`, báo "Thao tác này đã được ghi nhận", tải lại danh sách và nhật ký, không báo là thất bại.
+- Khi gặp `duplicate_request`, báo "Thao tác này đã được ghi nhận trước đó", tải lại danh sách và nhật ký, không báo là thất bại.
 - Danh sách user là thẻ trên điện thoại, bảng không kẻ sọc trên desktop. `accent` chỉ dùng cho số liệu. Không dùng gradient, bóng hay icon trong vòng tròn.
 
 ## Kế hoạch test
@@ -402,6 +407,25 @@ Mỗi mutation: test xanh → áp mutation → test nêu tên phải **đỏ đ�
 | M45 | `LoginPage` nhận biết bằng mã 403 | `ACCOUNT_LOCKED` cũng là 403 | `LoginPage_Other403_ShowsServerTitleNotLockedMessage` |
 | M46 | `AdminRoute` chỉ chặn khi `role === 'user'` | User thường vẫn bị chặn | `AdminRoute_phiên cũ thiếu role_ShowsNotFound` |
 | M47 | Ba lệnh của chủ phòng không gọi `getMe()` | Lỗi vẫn được ném lại và sự kiện `Error` vẫn hiện | Ba test `*_HostRejected_ChecksAccountAndRethrows` |
+| M48 | Hiện link khi `role !== 'user'` (a); thiếu link ở menu điện thoại (b) hoặc thanh desktop (c) | (a) User thường vẫn không thấy link | `AppHeader_LegacySessionWithoutRole_HasNoAdminLink`; `AppHeader_Admin_HasAdminLinkInBothMenuAndDesktopBar` |
+| M49 | Route `/admin` thiếu `AdminRoute` | Server vẫn trả 403 | `NormalUser_SeesNotFoundAndCallsNoAdminApi`, `RoleIsTakenFromServer_NotFromStoredSession` |
+| M50 | Chỉ coi `admin_revoked` là mất quyền (a: 403 của policy không có code); bỏ `batchCalls` (b) | (b) Màn hình vẫn đúng, chỉ có cảnh báo của React | `Forbidden_ShowsMessageKeepsSession_AndRecheckLoadsPageAgain` |
+| M51 | Gặp 403 thì xóa phiên | | Như M50 |
+| M52 | Tìm mới không về trang 1 | Đang ở trang 1 thì không thấy lỗi | `Search_OnlyOnSubmit_AndGoesBackToFirstPage` |
+| M53 | Tên thiếu `.name-truncate` (a); email thiếu `title` (b) | jsdom không tính bố cục | `Users_LongName_*`, và số đo bằng Chrome |
+| M54 | `PlayPage` bỏ lý do khi gặp `unauthorized` | `not_found` vẫn có lý do | Ba ca `JoinUnauthorized_GoesToJoinWithServerReason` |
+| M55 | Sinh RequestId khi gửi (a); mở lại vẫn dùng mã cũ (b) | Gửi đúng một lần thì không thấy lỗi | `ResendInSameDialog_ReusesRequestId_ReopenUsesNewOne` |
+| M56 | Coi `duplicate_request` là lỗi | | `DuplicateRequest_IsReportedAsRecorded_NotFailure` |
+| M57 | Ghi xong không tải lại dữ liệu | | `AfterWrite_ReloadsStatsUsersAndLog` |
+| M58 | Bỏ `retry: false` (a) hoặc `networkMode: 'always'` (b) | (a) Mặc định của mutation là không thử lại, nên test bật thử lại ở client | `ServerError_IsNotRetriedAutomatically`; `Offline_SendsOnceAndFailsNow_InsteadOfWaitingForNetwork` |
+| M59 | Bước một của hộp chỉnh số dư gửi luôn (a); bấm đúp "Tiếp tục" thì gửi (b) | TanStack Query gọi hàm gửi bất đồng bộ: kiểm "chưa gửi" ngay sau cú bấm thì luôn xanh, phải chờ một nhịp | `SecondStep_*`; `DoubleClickOnContinue_*` |
+| M60 | Đang gửi: không khóa nút Hủy (a); trình duyệt đóng hộp thì mở khóa các nút (b); sự kiện `close` đến muộn xóa mất kết quả (c) | Dialog giả phải phát `close` sau khi đóng, như Chrome | `Pending_*`; `BrowserClosesDialogWhilePending_*`; `Notice_SurvivesCloseEvent_*` |
+| M61 | Chưa rõ kết quả: vẫn cho sửa (a); mở khóa sau khi gửi lại nhận 429 (b) | (b) Phải kiểm nút trước câu chữ | `Uncertain_LocksEditing_*` |
+| M62 | Hiện nút khóa và chỉnh số dư ở dòng của chính mình | Server vẫn chặn | `OwnRow_HasNoLockOrAdjustButton` |
+| M63 | Nhận số lượng 0 (a), 10001 (b) hoặc số thập phân (c); không trim ghi chú (d); nhận ghi chú 201 ký tự (e) | Server vẫn chặn (a, b, c, e) và tự trim (d) | `adminAdjustment.test.ts` |
+| M64 | Hiện nút xóa với phòng đang thi đấu | Server vẫn chặn | `InProgressRoom_HasReasonInsteadOfDeleteButton` |
+| M65 | Bấm nút khóa thì gửi luôn | Như M59 | `Lock_AsksFirst_*`, `Cancel_SendsNothing` |
+| M66 | Đổi `min-h-[44px]` thành `min-h-11` | jsdom không đo được; `.btn` trên điện thoại vốn cao 44px | `EveryButtonInPage_IsAtLeast44px_ByFixedPixelsNotRem`; Chrome đo được 38,5px ở hai kích thước desktop |
 
 **Cách đếm `40P01`**: `DeadlockCounter` nghe `AppDomain.FirstChanceException`. Câu `SELECT … FOR UPDATE` nhiều dòng khóa dần từng dòng, nên `40P01` có thể nổ lúc đọc kết quả (`NpgsqlDataReader.Read`). `DbCommandInterceptor.CommandFailed` không thấy lỗi này, vì vậy bộ đếm cũ ở đợt 4 có thể báo 0 dù có deadlock. Test đối chứng cố tình tạo deadlock để kiểm chính bộ đếm.
 

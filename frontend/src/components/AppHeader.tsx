@@ -61,7 +61,8 @@ export function AppHeader({ current }: { current?: AppHeaderPage }) {
         <LogoMark />
         <span className="mark-text">QuizBattle</span>
       </Link>
-      <nav>
+      {/* Admin có thêm một link: thu khoảng cách ở màn 641–899px để không tràn ngang (dưới 641px index.css đã đặt 8px). */}
+      <nav className={isAdmin ? 'max-[899px]:gap-3' : undefined}>
         {user && (
           <details ref={detailsRef} className="show-sm" open={menuOpen} onToggle={(event) => setMenuOpen(event.currentTarget.open)}>
             <summary ref={summaryRef} className="btn btn-ghost">Menu</summary>

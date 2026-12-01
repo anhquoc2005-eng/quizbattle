@@ -140,7 +140,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - **SC-003**: Bất biến Xu và XP đúng sau mọi thao tác admin, kể cả khi chạy đồng thời.
 - **SC-004**: Không thao tác thất bại nào để lại nhật ký; không thao tác thành công nào thiếu nhật ký.
 - **SC-005**: Cùng một RequestId chỉ đổi dữ liệu tối đa một lần.
-- **SC-006**: Mỗi mutation M1–M47 làm đỏ đúng test nêu trong `plan.md`; khôi phục code thì test xanh lại.
+- **SC-006**: Mỗi mutation M1–M66 làm đỏ đúng test nêu trong `plan.md`; khôi phục code thì test xanh lại.
 
 ## Ảnh hưởng khi XP giảm
 - `LevelCalculator` là hàm thuần theo tổng XP nên tự trả cấp thấp hơn; không cần sửa công thức.

@@ -49,6 +49,11 @@ export function AdjustDialog({ user, open, pending, uncertain, error, onSubmit, 
     setReview({ kind, ...result.value })
   }
 
+  // Sửa ô nào thì bỏ lỗi của ô đó; không kiểm lại khi đang gõ, chỉ kiểm đủ khi bấm Tiếp tục.
+  function clearError(field: keyof AdjustmentErrors) {
+    setErrors((prev) => ({ ...prev, [field]: undefined }))
+  }
+
   function handleBack() {
     setReview(null)
     onBack()
@@ -96,14 +101,37 @@ export function AdjustDialog({ user, open, pending, uncertain, error, onSubmit, 
                   type="radio"
                   name="admin-adjust-kind"
                   checked={kind === value}
-                  onChange={() => setKind(value)}
+                  onChange={() => {
+                    setKind(value)
+                    clearError('delta')
+                  }}
                 />
                 {KIND_LABEL[value]}
               </label>
             ))}
           </fieldset>
-          <FormField id="admin-adjust-delta" label="Số lượng" autoComplete="off" value={delta} onChange={setDelta} error={errors.delta} />
-          <FormField id="admin-adjust-note" label="Ghi chú" autoComplete="off" value={note} onChange={setNote} error={errors.note} />
+          <FormField
+            id="admin-adjust-delta"
+            label="Số lượng"
+            autoComplete="off"
+            value={delta}
+            onChange={(value) => {
+              setDelta(value)
+              clearError('delta')
+            }}
+            error={errors.delta}
+          />
+          <FormField
+            id="admin-adjust-note"
+            label="Ghi chú"
+            autoComplete="off"
+            value={note}
+            onChange={(value) => {
+              setNote(value)
+              clearError('note')
+            }}
+            error={errors.note}
+          />
         </>
       )}
     </ConfirmDialog>

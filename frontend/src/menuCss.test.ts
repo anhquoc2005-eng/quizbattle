@@ -58,3 +58,14 @@ describe('menu điện thoại (index.css)', () => {
     expect(bodyOf('.bar .menu-panel')).toContain('position: absolute')
   })
 })
+
+describe('nút (index.css)', () => {
+  it('GhostButtonDisabled_FaintTextRaisedBorderNotAllowedNoScale', () => {
+    const body = bodyOf('.btn-ghost:disabled')
+    expect(body).toBeDefined() // chống xanh suông: thiếu rule thì phải đỏ
+    expect(body).toContain('color: var(--color-faint)')
+    expect(body).toContain('border-color: var(--color-raised)')
+    expect(body).toContain('cursor: not-allowed')
+    expect(body).toContain('transform: none')
+  })
+})

@@ -178,6 +178,34 @@ describe('Chỉnh số dư', () => {
     await expectNotSent(adjustBalance)
   })
 
+  it('EditingAField_ClearsOnlyThatFieldsError_WithoutValidatingWhileTyping', async () => {
+    await renderPage()
+    click(button('Chỉnh số dư An'))
+    fillAdjustment('0', 'ab')
+    click(dialogButton('Tiếp tục'))
+    const deltaError = /Số lượng là số nguyên khác 0/
+    const noteError = /Ghi chú dài/
+
+    // Vẫn sai nhưng không kiểm khi đang gõ: lỗi delta mất, lỗi note còn.
+    fireEvent.change(dialog().getByLabelText('Số lượng'), { target: { value: 'x' } })
+    expect(dialog().queryByText(deltaError)).toBeNull()
+    expect(dialog().getByText(noteError)).toBeTruthy()
+
+    fireEvent.change(dialog().getByLabelText('Ghi chú'), { target: { value: 'a' } })
+    expect(dialog().queryByText(noteError)).toBeNull()
+
+    // Bấm Tiếp tục kiểm lại đủ cả hai ô.
+    click(dialogButton('Tiếp tục'))
+    expect(dialog().getByText(deltaError)).toBeTruthy()
+    expect(dialog().getByText(noteError)).toBeTruthy()
+
+    // Đổi Loại cũng bỏ lỗi delta, giữ lỗi note.
+    click(dialog().getByLabelText('XP'))
+    expect(dialog().queryByText(deltaError)).toBeNull()
+    expect(dialog().getByText(noteError)).toBeTruthy()
+    await expectNotSent(adjustBalance)
+  })
+
   it('SecondStep_ShowsRecipientKindAmountAndNote_ThenSendsExactlyThat', async () => {
     await renderPage()
     click(button('Chỉnh số dư An'))

@@ -164,6 +164,24 @@ describe('AdminPage: có dữ liệu', () => {
     expect(screen.getAllByTitle('bbbbbbbb-0000-0000-0000-000000000002')).toHaveLength(4)
   })
 
+  it('Actions_TargetName_ShownTruncatedWithIdInTitle_FallsBackToShortIdWhenDeleted', async () => {
+    vi.mocked(getAdminActions).mockResolvedValue(
+      paged([
+        adminAction({ id: '1', targetDisplayName: 'Người nhận rất dài' }),
+        adminAction({ id: '2', targetDisplayName: null }),
+      ]),
+    )
+    renderPage()
+    const named = await section('Nhật ký').findByText('Người nhận rất dài')
+
+    expect(named.className).toContain('name-truncate')
+    expect(named.title).toBe('Người nhận rất dài (bbbbbbbb-0000-0000-0000-000000000002)')
+    const [withName, deleted] = section('Nhật ký').getAllByRole('listitem').map((li) => li.textContent)
+    expect(withName).not.toContain('Tài khoản bbbbbbbb')
+    expect(deleted).toContain('Tài khoản bbbbbbbb')
+    expect(screen.getByTitle('bbbbbbbb-0000-0000-0000-000000000002').textContent).toBe('Tài khoản bbbbbbbb')
+  })
+
   it('EveryButtonInPage_IsAtLeast44px_ByFixedPixelsNotRem', async () => {
     renderPage()
     await screen.findByText('An')

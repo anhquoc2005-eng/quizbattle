@@ -60,6 +60,31 @@ public sealed class AuthServiceTests
     }
 
     [Fact]
+    public async Task Login_LockedCorrectPassword_ThrowsAccountLocked()
+    {
+        var service = CreateService(RepositoryWithLockedUser());
+
+        var ex = await Assert.ThrowsAsync<ForbiddenException>(() => service.LoginAsync(
+            new LoginRequest { Email = "user@example.com", Password = "right-password" },
+            CancellationToken.None));
+
+        Assert.Equal("ACCOUNT_LOCKED", ex.Code);
+    }
+
+    [Fact]
+    public async Task Login_LockedWrongPassword_ThrowsSameUnauthorizedAsBefore()
+    {
+        var service = CreateService(RepositoryWithLockedUser());
+
+        var ex = await Assert.ThrowsAsync<UnauthorizedException>(() => service.LoginAsync(
+            new LoginRequest { Email = "user@example.com", Password = "wrong-password" },
+            CancellationToken.None));
+
+        Assert.Equal("Email hoặc mật khẩu không đúng.", ex.Message);
+        Assert.Null(ex.Code);
+    }
+
+    [Fact]
     public void Register_WhitespaceDisplayName_ReturnsValidationError()
     {
         var request = new RegisterRequest { Email = "user@example.com", Password = "password123", DisplayName = "   " };
@@ -83,6 +108,17 @@ public sealed class AuthServiceTests
         Assert.Contains(results, r => r.MemberNames.Contains(nameof(LoginRequest.Password)));
     }
 
+    private static FakeUserRepository RepositoryWithLockedUser()
+    {
+        var repository = new FakeUserRepository();
+        repository.Seed(new User
+        {
+            Id = Guid.NewGuid(), Email = "user@example.com", PasswordHash = FakePasswordHasher.HashOf("right-password"),
+            DisplayName = "Alice", CreatedAt = DateTimeOffset.UtcNow, LockedAt = DateTimeOffset.UtcNow, TokenVersion = 1,
+        });
+        return repository;
+    }
+
     private static AuthService CreateService(FakeUserRepository repository) =>
         new(repository, new FakePasswordHasher(), new FakeTokenService(), TimeProvider.System);
 
@@ -99,6 +135,9 @@ public sealed class AuthServiceTests
 
         public Task<User?> FindByIdAsync(Guid id, CancellationToken cancellationToken) =>
             Task.FromResult(_users.SingleOrDefault(u => u.Id == id));
+
+        public Task<AccountAccess?> GetAccessAsync(Guid id, CancellationToken cancellationToken) =>
+            Task.FromResult(_users.Where(u => u.Id == id).Select(u => new AccountAccess(u.LockedAt, u.TokenVersion, u.Role)).SingleOrDefault());
 
         public Task AddAsync(User user, CancellationToken cancellationToken)
         {

@@ -5,7 +5,7 @@ using QuizBattle.Application.Common;
 namespace QuizBattle.Api.Middleware;
 
 /// <summary>
-/// Bắt mọi exception chưa được xử lý. Exception nghiệp vụ (Conflict/Unauthorized) map sang
+/// Bắt mọi exception chưa được xử lý. Exception nghiệp vụ (Conflict/Unauthorized/Forbidden...) map sang
 /// mã lỗi tương ứng, còn lại coi là lỗi không mong muốn (500). Không gửi stack trace xuống client.
 /// </summary>
 public sealed class GlobalExceptionHandler(
@@ -20,7 +20,8 @@ public sealed class GlobalExceptionHandler(
         var (status, title, type) = exception switch
         {
             ConflictException => (StatusCodes.Status409Conflict, exception.Message, "https://tools.ietf.org/html/rfc9110#section-15.5.10"),
-            UnauthorizedException or SessionReplacedException => (StatusCodes.Status401Unauthorized, exception.Message, "https://tools.ietf.org/html/rfc9110#section-15.5.2"),
+            UnauthorizedException or SessionReplacedException or AccountRejectedException => (StatusCodes.Status401Unauthorized, exception.Message, "https://tools.ietf.org/html/rfc9110#section-15.5.2"),
+            ForbiddenException => (StatusCodes.Status403Forbidden, exception.Message, "https://tools.ietf.org/html/rfc9110#section-15.5.4"),
             RequestValidationException => (StatusCodes.Status400BadRequest, "Dữ liệu không hợp lệ.", "https://tools.ietf.org/html/rfc9110#section-15.5.1"),
             NotFoundException => (StatusCodes.Status404NotFound, exception.Message, "https://tools.ietf.org/html/rfc9110#section-15.5.5"),
             BadGatewayException => (StatusCodes.Status502BadGateway, exception.Message, "https://tools.ietf.org/html/rfc9110#section-15.6.3"),
@@ -47,6 +48,7 @@ public sealed class GlobalExceptionHandler(
         var code = exception switch
         {
             UnauthorizedException { Code: { } c } => c,
+            ForbiddenException forbidden => forbidden.Code,
             ConflictException { Code: { } c } => c,
             NotFoundException { Code: { } c } => c,
             RequestValidationException { Code: { } c } => c,

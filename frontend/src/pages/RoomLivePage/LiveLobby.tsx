@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { Classroom } from '../../components/Classroom'
 import { RoomCodeBoxes } from '../../components/RoomCodeBoxes'
 import type { GameState } from '../../realtime/gameReducer'
+import { isAccountRejected } from '../../realtime/sessionErrors'
 import { useGameConnection } from '../../realtime/useGameConnection'
 
 export function LiveLobby({ state }: { state: GameState }) {
@@ -16,9 +17,9 @@ export function LiveLobby({ state }: { state: GameState }) {
     setOffline(false)
     try {
       await startGame()
-    } catch {
-      // invoke chỉ ném khi kết nối không ở trạng thái Connected (lỗi nghiệp vụ đã về qua sự kiện Error).
-      setOffline(true)
+    } catch (error) {
+      // Lỗi nghiệp vụ về qua sự kiện Error. invoke chỉ ném khi mất kết nối, hoặc khi tài khoản bị từ chối (Error đã hiện lý do).
+      if (!isAccountRejected(error)) setOffline(true)
     } finally {
       setStarting(false)
     }

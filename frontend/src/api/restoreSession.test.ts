@@ -3,8 +3,8 @@ import type { AuthResponse, AuthUser } from '../types/auth'
 import { ApiError } from './apiError'
 import { restoreSession } from './restoreSession'
 
-const savedUser: AuthUser = { id: '1', email: 'a@x.com', displayName: 'Đã lưu' }
-const serverUser: AuthUser = { id: '1', email: 'a@x.com', displayName: 'Từ server' }
+const savedUser: AuthUser = { id: '1', email: 'a@x.com', displayName: 'Đã lưu', role: 'user' }
+const serverUser: AuthUser = { id: '1', email: 'a@x.com', displayName: 'Từ server', role: 'user' }
 const stored: AuthResponse = { token: 't', expiresAt: '2999-01-01T00:00:00Z', user: savedUser }
 
 describe('restoreSession', () => {

@@ -16,4 +16,7 @@ public sealed class SubmitAnswerSnapshot
     public required IReadOnlyList<Guid> AnsweredPlayerIds { get; init; }
 
     public int TotalPlayers { get; init; }
+
+    /// <summary>Tài khoản của người chơi đang bị khóa; luôn false với khách.</summary>
+    public bool IsAccountLocked { get; init; }
 }

@@ -4,7 +4,7 @@ namespace QuizBattle.Domain.Entities;
 
 /// <summary>
 /// Kết quả chấm một câu ôn tập (bất biến sau khi tạo) và cũng là dòng ghi nhận XP ôn tập:
-/// <c>Users.TotalXp = SUM(MatchRewards.Xp) + SUM(PracticeAnswers.XpAwarded)</c>. Chỉ cascade theo User; SessionId/QuestionId
+/// <c>Users.TotalXp = SUM(MatchRewards.Xp) + SUM(PracticeAnswers.XpAwarded) + SUM(XpAdjustments.Delta)</c>. Chỉ cascade theo User; SessionId/QuestionId
 /// nullable (SET NULL) để xóa phòng không làm mất XP đã cộng.
 /// </summary>
 public sealed class PracticeAnswer

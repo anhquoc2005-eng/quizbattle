@@ -143,6 +143,10 @@ public sealed class GameRepository(AppDbContext db) : IGameRepository
             : await db.Answers.AsNoTracking().Where(a => a.QuestionId == question.Id).Select(a => a.PlayerId).ToListAsync(cancellationToken);
         var totalPlayers = await db.Players.CountAsync(p => p.RoomId == room.Id, cancellationToken);
 
+        // Khách (UserId null) không tốn truy vấn này. Chỉ đọc, không khóa dòng Users.
+        var isAccountLocked = player.UserId is { } userId
+            && await db.Users.AnyAsync(u => u.Id == userId && u.LockedAt != null, cancellationToken);
+
         var snapshot = new SubmitAnswerSnapshot
         {
             Player = player,
@@ -150,6 +154,7 @@ public sealed class GameRepository(AppDbContext db) : IGameRepository
             Question = question,
             AnsweredPlayerIds = answeredPlayerIds,
             TotalPlayers = totalPlayers,
+            IsAccountLocked = isAccountLocked,
         };
 
         var (answer, result) = work(snapshot); // ném exception -> rollback, không insert gì

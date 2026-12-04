@@ -42,7 +42,7 @@ public sealed class ProfileRewardsTests(DatabaseFixture fixture)
         Assert.Equal("Lịch sử Việt Nam", item.Topic);
         Assert.Equal(Start, item.PlayedAt);
 
-        await XpInvariant.AssertAsync(check, [player.Id]); // TotalXp = XP trận + XP ôn tập, CoinBalance = tổng sổ Xu
+        await XpInvariant.AssertAsync(check, [player.Id]); // TotalXp = XP trận + XP ôn tập + XP admin chỉnh, CoinBalance = tổng sổ Xu
     }
 
     [RequiresDatabaseFact]
@@ -109,7 +109,7 @@ public sealed class ProfileRewardsTests(DatabaseFixture fixture)
         Score = xp * 10, RewardRank = 1, Xp = xp,
     };
 
-    // Phòng Finished với một người chơi đã nhận 80 XP và 8 Xu (đúng bất biến TotalXp = SUM(Xp trận) + SUM(Xp ôn tập), CoinBalance = SUM(Amount)).
+    // Phòng Finished với một người chơi đã nhận 80 XP và 8 Xu (đúng bất biến TotalXp = SUM(Xp trận) + SUM(Xp ôn tập) + SUM(Xp admin chỉnh), CoinBalance = SUM(Amount)).
     private async Task<(User Host, User Player, Room Room)> SeedFinishedRoomWithRewardAsync()
     {
         var host = await SeedUserAsync("host");

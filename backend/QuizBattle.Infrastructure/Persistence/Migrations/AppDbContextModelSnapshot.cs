@@ -22,6 +22,61 @@ namespace QuizBattle.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("QuizBattle.Domain.Entities.AdminAction", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<Guid>("AdminUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("Amount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TargetRoomCode")
+                        .HasMaxLength(6)
+                        .HasColumnType("character varying(6)");
+
+                    b.Property<Guid?>("TargetRoomId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("TargetUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AdminUserId");
+
+                    b.HasIndex("RequestId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_AdminActions_RequestId");
+
+                    b.HasIndex("CreatedAt", "Id")
+                        .IsDescending()
+                        .HasDatabaseName("IX_AdminActions_CreatedAt_Id");
+
+                    b.ToTable("AdminActions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AdminActions_Shape", "(\"Action\" IN ('lock_user', 'unlock_user') AND \"TargetUserId\" IS NOT NULL AND \"TargetRoomId\" IS NULL AND \"TargetRoomCode\" IS NULL AND \"Amount\" IS NULL AND \"Note\" IS NULL) OR (\"Action\" = 'delete_room' AND \"TargetUserId\" IS NULL AND \"TargetRoomId\" IS NOT NULL AND \"TargetRoomCode\" IS NOT NULL AND \"Amount\" IS NULL AND \"Note\" IS NULL) OR (\"Action\" IN ('adjust_coins', 'adjust_xp') AND \"TargetUserId\" IS NOT NULL AND \"TargetRoomId\" IS NULL AND \"TargetRoomCode\" IS NULL AND \"Amount\" IS NOT NULL AND \"Amount\" <> 0 AND \"Note\" IS NOT NULL)");
+                        });
+                });
+
             modelBuilder.Entity("QuizBattle.Domain.Entities.AiUsage", b =>
                 {
                     b.Property<DateOnly>("Day")
@@ -2143,6 +2198,9 @@ namespace QuizBattle.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("AdminActionId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("Amount")
                         .HasColumnType("integer");
 
@@ -2167,6 +2225,11 @@ namespace QuizBattle.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AdminActionId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_CoinTransactions_AdminActionId")
+                        .HasFilter("\"AdminActionId\" IS NOT NULL");
+
                     b.HasIndex("MatchRewardId")
                         .IsUnique()
                         .HasDatabaseName("IX_CoinTransactions_MatchRewardId")
@@ -2187,7 +2250,7 @@ namespace QuizBattle.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_CoinTransactions_Amount_NonZero", "\"Amount\" <> 0");
 
-                            t.HasCheckConstraint("CK_CoinTransactions_ReasonShape", "(\"Reason\" = 'MatchReward' AND \"Amount\" > 0 AND \"UserAvatarItemId\" IS NULL) OR (\"Reason\" = 'ShopPurchase' AND \"Amount\" < 0 AND \"UserAvatarItemId\" IS NOT NULL)");
+                            t.HasCheckConstraint("CK_CoinTransactions_ReasonShape", "(\"Reason\" = 'MatchReward' AND \"Amount\" > 0 AND \"UserAvatarItemId\" IS NULL AND \"AdminActionId\" IS NULL) OR (\"Reason\" = 'ShopPurchase' AND \"Amount\" < 0 AND \"UserAvatarItemId\" IS NOT NULL AND \"AdminActionId\" IS NULL) OR (\"Reason\" = 'AdminAdjustment' AND \"UserAvatarItemId\" IS NULL AND \"MatchRewardId\" IS NULL AND \"RoomId\" IS NULL AND \"AdminActionId\" IS NOT NULL)");
                         });
                 });
 
@@ -2552,9 +2615,24 @@ namespace QuizBattle.Infrastructure.Persistence.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
 
+                    b.Property<DateTimeOffset?>("LockedAt")
+                        .HasColumnType("timestamptz");
+
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("user");
+
+                    b.Property<int>("TokenVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
 
                     b.Property<int>("TotalXp")
                         .ValueGeneratedOnAdd()
@@ -2576,6 +2654,8 @@ namespace QuizBattle.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_Users_CoinBalance_NonNegative", "\"CoinBalance\" >= 0");
 
                             t.HasCheckConstraint("CK_Users_Email_Lowercase", "\"Email\" = lower(\"Email\")");
+
+                            t.HasCheckConstraint("CK_Users_Role", "\"Role\" IN ('user', 'admin')");
 
                             t.HasCheckConstraint("CK_Users_TotalXp_NonNegative", "\"TotalXp\" >= 0");
                         });
@@ -2717,6 +2797,46 @@ namespace QuizBattle.Infrastructure.Persistence.Migrations
                     b.ToTable("UserAvatarItems", (string)null);
                 });
 
+            modelBuilder.Entity("QuizBattle.Domain.Entities.XpAdjustment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AdminActionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<int>("Delta")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AdminActionId")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("XpAdjustments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_XpAdjustments_Delta_NonZero", "\"Delta\" <> 0");
+                        });
+                });
+
+            modelBuilder.Entity("QuizBattle.Domain.Entities.AdminAction", b =>
+                {
+                    b.HasOne("QuizBattle.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("AdminUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("QuizBattle.Domain.Entities.Answer", b =>
                 {
                     b.HasOne("QuizBattle.Domain.Entities.Player", "Player")
@@ -2738,6 +2858,11 @@ namespace QuizBattle.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("QuizBattle.Domain.Entities.CoinTransaction", b =>
                 {
+                    b.HasOne("QuizBattle.Domain.Entities.AdminAction", null)
+                        .WithMany()
+                        .HasForeignKey("AdminActionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("QuizBattle.Domain.Entities.MatchReward", null)
                         .WithMany()
                         .HasForeignKey("MatchRewardId")
@@ -2934,6 +3059,21 @@ namespace QuizBattle.Infrastructure.Persistence.Migrations
                     b.HasOne("QuizBattle.Domain.Entities.AvatarItem", null)
                         .WithMany()
                         .HasForeignKey("ItemKey")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("QuizBattle.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("QuizBattle.Domain.Entities.XpAdjustment", b =>
+                {
+                    b.HasOne("QuizBattle.Domain.Entities.AdminAction", null)
+                        .WithMany()
+                        .HasForeignKey("AdminActionId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 

@@ -98,10 +98,10 @@ Lần đầu clone repo (hoặc sau khi pull có migration mới), cài `dotnet-
 dotnet tool restore
 ```
 
-Áp migration vào database dev (đọc connection string từ user-secrets, xem mục "Chạy trên máy"):
+Áp migration vào database dev. Luôn ghi rõ `--connection` để không áp nhầm vào database khác theo cấu hình đang có trên máy:
 
 ```bash
-dotnet ef database update --project backend/QuizBattle.Infrastructure --startup-project backend/QuizBattle.Api
+dotnet ef database update --project backend/QuizBattle.Infrastructure --startup-project backend/QuizBattle.Api --connection "Host=localhost;Port=5433;Database=quizbattle;Username=quizbattle;Password=<mật khẩu trong .env>"
 ```
 
 Tạo migration mới sau khi sửa entity/cấu hình:
@@ -110,7 +110,7 @@ Tạo migration mới sau khi sửa entity/cấu hình:
 dotnet ef migrations add <TênMigration> --project backend/QuizBattle.Infrastructure --startup-project backend/QuizBattle.Api -o Persistence/Migrations
 ```
 
-App không tự chạy migration khi khởi động — luôn chạy `dotnet ef database update` thủ công.
+App không tự chạy migration khi khởi động — luôn chạy `dotnet ef database update` thủ công, kèm `--connection` như trên.
 
 ## Luồng chơi (SignalR)
 
@@ -130,6 +130,38 @@ Server là nguồn sự thật duy nhất cho thời gian và điểm số — c
 ## Ôn tập
 
 Người có tài khoản ôn lại các phòng đã chơi xong tại `/practice` (API `/api/practice`, rate limit riêng): `GET /rooms`, `POST /sessions` (idempotent, trả lại lượt đang mở), `GET /sessions/{id}`, `POST /sessions/{id}/answers`. Server không gửi đáp án đúng trước khi nộp. Mỗi câu đúng được `Practice__XpPerCorrect` XP (mặc định 5), tối đa `Practice__DailyXpCap` XP mỗi ngày giờ Việt Nam (mặc định 100); cùng một câu chỉ nhận XP một lần mỗi ngày. XP ôn cộng vào `TotalXp`, không cộng Xu. Migration `AddPracticeMode` không tự bật RLS cho 3 bảng `Practice*`: script SQL production có thêm `ENABLE ROW LEVEL SECURITY` ở cuối.
+
+## Quản trị
+
+Trang `/admin` (API `/api/admin/*`, link chỉ hiện với admin) cho admin xem thống kê và nhật ký, tìm, khóa và mở khóa tài khoản, chỉnh Xu/XP kèm ghi chú, tra cứu và xóa phòng (trừ phòng đang thi đấu).
+
+- **Quyền**: cột `Users."Role"`, đọc từ database ở mỗi request chứ không nằm trong JWT, nên cấp hoặc thu quyền có hiệu lực ngay. Không có API cấp quyền, chỉ dùng SQL (xem dưới). Ẩn danh nhận 401, người dùng thường nhận 403; giới hạn 60 request/phút mỗi admin.
+- **Khóa tài khoản** có hiệu lực ngay ở request kế tiếp nhờ `LockedAt` và `TokenVersion`. Mở khóa không làm token cũ dùng lại được, người dùng phải đăng nhập lại.
+- **Thao tác ghi** nào cũng cần `requestId`, để gửi lại không bị áp dụng hai lần. Thao tác thành công ghi đúng một dòng `AdminActions` trong cùng transaction.
+- **Sổ cái**: chỉnh Xu tạo một dòng `CoinTransactions`, chỉnh XP tạo một dòng `XpAdjustments`. **Không sửa `CoinBalance` hay `TotalXp` bằng SQL**, vì số dư sẽ lệch sổ cái.
+
+**Cấp quyền admin** (chạy sau khi đã migration và deploy). Thay email ở một chỗ rồi chạy cả khối. Nếu không khớp đúng 1 tài khoản thì lệnh báo lỗi và không đổi gì:
+
+```sql
+BEGIN;
+DO $$
+DECLARE
+    v_email text := 'THAY_EMAIL_CUA_BAN';
+    v_rows  integer;
+BEGIN
+    UPDATE "Users" SET "Role" = 'admin' WHERE lower("Email") = lower(trim(v_email));
+    GET DIAGNOSTICS v_rows = ROW_COUNT;
+    IF v_rows <> 1 THEN
+        RAISE EXCEPTION 'Dừng, không đổi gì: cần đúng 1 tài khoản khớp email, tìm thấy %.', v_rows;
+    END IF;
+END
+$$;
+COMMIT;
+
+SELECT "Id", "Email", "Role", "LockedAt" FROM "Users" WHERE "Role" = 'admin' ORDER BY "Email";
+```
+
+Cấp xong chỉ cần tải lại trang. **Thu quyền**: dùng khối trên, đổi `'admin'` trong câu `UPDATE` thành `'user'` (giữ nguyên câu `SELECT`).
 
 ## Thử chơi nhiều người trên máy
 
@@ -180,6 +212,7 @@ Kiến trúc: **Supabase** (PostgreSQL) ← **Render** (backend, Docker) ← **V
 1. **Supabase**: tạo project (region Singapore). Lấy chuỗi **Session pooler** (cổng 5432, không dùng Transaction pooler cổng 6543 và không dùng kết nối trực tiếp). Chỉ dùng Supabase như PostgreSQL, không dùng Auth/REST/Realtime.
    **Tắt Data API** (Integrations → Data API → tắt Enable Data API) vì backend không dùng REST tự sinh của Supabase. Các bảng trong schema `public` đã bật RLS (production: cả 8 bảng hiện có, đã kiểm ngày 07/11 và 10/11; bảng mới của migration `AddAvatarShop` tự bật RLS trong chính migration, không có policy nên anon key không đọc/ghi được gì), nhưng vẫn nên tắt Data API để bớt bề mặt tấn công.
 2. **Chạy migration** (làm tay, backend không tự chạy migration): `./scripts/migrate-prod.ps1` sinh `scripts/out/migrate-prod.sql` (idempotent, chạy lại không lỗi). Dán file vào Supabase SQL Editor, hoặc chạy trực tiếp: `./scripts/migrate-prod.ps1 -ConnectionString "postgresql://postgres.<ref>:<mật khẩu>@<host>:5432/postgres?sslmode=require"` (cần `psql`).
+   **Migration luôn chạy trước, rồi mới deploy backend.** Với `AddAdmin`, làm ngược lại thì backend mới thiếu cột: đăng nhập và mọi request có JWT hợp lệ đều trả 500. Backend cũ vẫn chạy được trên schema mới. `AddAdmin` thay CHECK `CK_CoinTransactions_ReasonShape` và kiểm mọi dòng cũ, nên trước khi chạy hãy xem `SELECT "Reason", count(*) FROM "CoinTransactions" GROUP BY "Reason";`: chỉ được có `MatchReward` và `ShopPurchase`. Nếu bước kiểm này thất bại, cả migration được rollback. Khi cần quay lại bản backend cũ thì giữ schema mới, không chạy `Down`; lưu ý bản cũ **không** kiểm khóa tài khoản.
 3. **Render**: New Web Service từ repo này, runtime **Docker**, region Singapore, Dockerfile Path `./backend/Dockerfile`, Docker Context `./backend`, Health Check Path `/api/health`. Đặt các biến ở bảng dưới. Render tự cấp `PORT`, backend đọc biến này.
 4. **Vercel**: import repo, Root Directory `frontend`. Đặt `VITE_API_URL` (URL của backend trên Render) **trước khi build** (Vite nhúng giá trị lúc build; đổi sau phải build lại). `frontend/vercel.json` rewrite mọi đường dẫn về `index.html` để vào thẳng `/play/ABC123` không bị 404.
 5. Quay lại Render, đặt `Cors__AllowedOrigins` bằng domain Vercel (ví dụ `https://quizbattle.vercel.app`, nhiều domain cách nhau bằng dấu phẩy) rồi deploy lại backend.
@@ -216,6 +249,8 @@ Thiếu `Cors__AllowedOrigins`, `Ai__*`, `Jwt__*` hoặc connection string thì 
 - **Login không chống timing side-channel**: thời gian xử lý "email không tồn tại" (không hash) khác "sai mật khẩu" (có hash) dù trả về cùng message, nên về lý thuyết kẻ tấn công có thể đo thời gian để dò email tồn tại qua endpoint login. Trên thực tế không tăng rủi ro: `POST /api/auth/register` đã trả 409 ngay khi email tồn tại, tức là cách lộ email tồn tại dễ và rẻ hơn nhiều đã có sẵn. Chặn timing ở riêng login không giải quyết được gốc vấn đề; muốn chặn triệt để cần thêm bước xác minh email (gửi mail, click link) — ngoài phạm vi MVP này.
 - **GameHub chỉ chạy đúng với 1 instance backend**: nhóm SignalR (Groups) và trạng thái kết nối (Context.Items) sống trong bộ nhớ của từng tiến trình. Nếu scale ngang ra nhiều instance, 2 người trong cùng phòng có thể rơi vào 2 instance khác nhau và không nhận được broadcast của nhau. Muốn chạy nhiều instance cần thêm **Redis backplane** cho SignalR (gói `Microsoft.AspNetCore.SignalR.StackExchangeRedis`, gọi `AddStackExchangeRedis(...)` sau `AddSignalR()`) để các instance chia sẻ group/connection qua Redis pub/sub — chưa làm ở bước này.
 - **JWT của chủ phòng hết hạn giữa trận (60 phút) làm mất kết nối màn điều khiển**: khác với người chơi (dùng `sessionToken` không hết hạn giữa trận), kết nối SignalR của chủ phòng xác thực bằng JWT đăng nhập. Nếu một trận kéo dài quá 60 phút, JWT hết hạn thì `withAutomaticReconnect` sẽ thử nối lại nhưng bị 401 vì token cũ trong `accessTokenFactory` đã hết hạn — màn điều khiển rơi vào trạng thái lỗi, chủ phòng phải đăng nhập lại. Điểm và trạng thái trận ở server không mất (server không phụ thuộc kết nối của chủ phòng), người chơi không bị ảnh hưởng. Chưa xử lý refresh token tự động trong phạm vi MVP này.
+- **Chủ phòng xóa phòng có thể gây deadlock**: khi chồng với nộp ôn tập trên phòng đó hoặc với chốt thưởng của phòng khác có chung người chơi, một bên bị hủy và rollback. Người đang nộp ôn tập cũng có thể gặp lỗi 500 vì câu hỏi vừa bị xóa. Luồng xóa của admin không bị hai lỗi này. Nguyên nhân và cách sửa ở [specs/006-admin](specs/006-admin/plan.md).
+- **Quản trị**: tài khoản bị khóa giữa trận vẫn nhận thưởng cho điểm đã có, và khóa chủ phòng không dừng trận đang chơi. Số trận trong thống kê chỉ đếm phòng còn lưu, còn lượt AI tính cả lượt gọi lỗi. Danh sách đầy đủ ở [specs/006-admin/spec.md](specs/006-admin/spec.md).
 
 ## Quy tắc dự án
 

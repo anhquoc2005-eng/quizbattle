@@ -16,7 +16,7 @@ import { JoinPage } from './JoinPage'
 vi.mock('../../api/game', () => ({ createPlayer: vi.fn() }))
 vi.mock('../../api/auth', () => ({ getMe: vi.fn(), login: vi.fn(), register: vi.fn() }))
 
-const USER = { id: 'u1', email: 'a@b.c', displayName: 'Alice' }
+const USER = { id: 'u1', email: 'a@b.c', displayName: 'Alice', role: 'user' as const }
 
 function auth(expiresInMs: number): AuthResponse {
   return { token: 'jwt', expiresAt: new Date(Date.now() + expiresInMs).toISOString(), user: USER }

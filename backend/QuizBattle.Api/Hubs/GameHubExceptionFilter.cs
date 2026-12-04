@@ -6,6 +6,7 @@ namespace QuizBattle.Api.Hubs;
 /// <summary>
 /// Bắt exception cho toàn bộ method của GameHub ở một chỗ - không try/catch rải rác trong từng method.
 /// Exception nghiệp vụ (Conflict/Unauthorized/NotFound) -> gửi Error với message gốc cho đúng người gọi.
+/// Tài khoản bị từ chối -> gửi Error như trên RỒI ném HubException với mã cố định, để lời gọi ở client thất bại rõ ràng.
 /// Exception khác -> log, gửi Error chung chung, không lộ chi tiết (stack trace, thông tin nội bộ).
 /// </summary>
 public sealed class GameHubExceptionFilter(IHubContext<GameHub> hubContext, ILogger<GameHubExceptionFilter> logger) : IHubFilter
@@ -29,6 +30,12 @@ public sealed class GameHubExceptionFilter(IHubContext<GameHub> hubContext, ILog
             };
             await SendErrorAsync(invocationContext, code, ex.Message);
             return null;
+        }
+        catch (AccountRejectedException ex)
+        {
+            // Nội dung HubException là chỗ duy nhất SignalR chuyển nguyên văn tới client (sau một câu mở đầu cố định).
+            await SendErrorAsync(invocationContext, "unauthorized", ex.Message);
+            throw new HubException(AccountRejectedException.Code);
         }
         catch (Exception ex)
         {

@@ -13,11 +13,16 @@ public static class RateLimitRejection
 
     public const string PracticeRateLimitCode = "PRACTICE_RATE_LIMIT";
 
-    /// <summary>Policy sinh câu hỏi AI và ôn tập có mã; các policy khác (auth, join-room) giữ nguyên, không gắn code.</summary>
+    public const string AdminPolicy = "admin";
+
+    public const string AdminRateLimitCode = "ADMIN_RATE_LIMIT";
+
+    /// <summary>Policy sinh câu hỏi AI, ôn tập và quản trị có mã; các policy khác (auth, join-room) giữ nguyên, không gắn code.</summary>
     public static string? CodeFor(string? policyName) => policyName switch
     {
         GenerateQuestionsPolicy => AiRateLimitCode,
         PracticePolicy => PracticeRateLimitCode,
+        AdminPolicy => AdminRateLimitCode,
         _ => null,
     };
 

@@ -13,7 +13,7 @@ import {
 } from './tokenStorage'
 
 function auth(expiresAt: string): AuthResponse {
-  return { token: 't', expiresAt, user: { id: 'u1', email: 'a@b.c', displayName: 'A' } }
+  return { token: 't', expiresAt, user: { id: 'u1', email: 'a@b.c', displayName: 'A', role: 'user' } }
 }
 
 beforeEach(() => {

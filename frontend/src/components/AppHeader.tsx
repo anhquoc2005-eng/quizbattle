@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router'
 import { useAuth } from '../hooks/useAuth'
 import { LogoMark } from './LogoMark'
 
-export type AppHeaderPage = 'dashboard' | 'practice' | 'shop' | 'ranking' | 'profile'
+export type AppHeaderPage = 'dashboard' | 'practice' | 'shop' | 'ranking' | 'profile' | 'admin'
 
 function pageProps(page: AppHeaderPage, current?: AppHeaderPage) {
   return page === current ? { 'aria-current': 'page' as const } : {}
@@ -16,6 +16,8 @@ const MENU_LINKS: { page: AppHeaderPage; to: string; label: string }[] = [
   { page: 'ranking', to: '/ranking', label: 'Xếp hạng' },
 ]
 
+const ADMIN_LINK: (typeof MENU_LINKS)[number] = { page: 'admin', to: '/admin', label: 'Quản trị' }
+
 export function AppHeader({ current }: { current?: AppHeaderPage }) {
   const { user, isLoading, logout } = useAuth()
   const location = useLocation()
@@ -23,6 +25,8 @@ export function AppHeader({ current }: { current?: AppHeaderPage }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const detailsRef = useRef<HTMLDetailsElement>(null)
   const summaryRef = useRef<HTMLElement>(null)
+  // So === 'admin': phiên lưu từ bản cũ có thể thiếu role. Chỉ để hiện link, server vẫn tự kiểm quyền.
+  const isAdmin = user?.role === 'admin'
 
   // Chỉ gắn listener khi menu đang mở. Bấm chính summary nằm trong <details> nên không bị đóng ở đây rồi onToggle mở lại.
   useEffect(() => {
@@ -57,12 +61,13 @@ export function AppHeader({ current }: { current?: AppHeaderPage }) {
         <LogoMark />
         <span className="mark-text">QuizBattle</span>
       </Link>
-      <nav>
+      {/* Admin có thêm một link: thu khoảng cách ở màn 641–899px để không tràn ngang (dưới 641px index.css đã đặt 8px). */}
+      <nav className={isAdmin ? 'max-[899px]:gap-3' : undefined}>
         {user && (
           <details ref={detailsRef} className="show-sm" open={menuOpen} onToggle={(event) => setMenuOpen(event.currentTarget.open)}>
             <summary ref={summaryRef} className="btn btn-ghost">Menu</summary>
             <div className="menu-panel">
-              {MENU_LINKS.map(({ page, to, label }) => (
+              {(isAdmin ? [...MENU_LINKS, ADMIN_LINK] : MENU_LINKS).map(({ page, to, label }) => (
                 <Link key={page} to={to} onClick={() => setMenuOpen(false)} {...pageProps(page, current)}>
                   {label}
                 </Link>
@@ -86,6 +91,11 @@ export function AppHeader({ current }: { current?: AppHeaderPage }) {
         <Link className={user ? 'hide-sm' : undefined} to="/ranking" {...pageProps('ranking', current)}>
           Xếp hạng
         </Link>
+        {isAdmin && (
+          <Link className="hide-sm" to={ADMIN_LINK.to} {...pageProps('admin', current)}>
+            {ADMIN_LINK.label}
+          </Link>
+        )}
         {!isLoading &&
           (user ? (
             <>

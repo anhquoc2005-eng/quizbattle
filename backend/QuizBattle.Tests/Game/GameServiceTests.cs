@@ -655,6 +655,49 @@ public sealed class GameServiceTests
         Assert.Equal(SessionTokenHasher.Hash("real-token"), hash);
     }
 
+    // ---- Tài khoản bị khóa (trang quản trị) ----
+
+    [Fact]
+    public async Task SubmitAnswer_LockedAccount_ThrowsAccountRejected()
+    {
+        var (repository, room, player, user) = RoomWithAccountPlayer(RoomStatus.InProgress);
+        var question = NewQuestion(room.Id, 0, startedAt: Now);
+        repository.Questions.Add(question);
+        user.LockedAt = Now;
+        var service = CreateService(repository, Now.AddSeconds(2));
+
+        await Assert.ThrowsAsync<AccountRejectedException>(() =>
+            service.SubmitAnswerAsync(player.Id, player.SessionTokenHash, question.Id, 0, CancellationToken.None));
+
+        Assert.Empty(repository.Answers);
+        Assert.Equal(0, player.Score);
+    }
+
+    [Fact]
+    public async Task JoinAsPlayer_LockedAccount_ThrowsAccountRejected()
+    {
+        var (repository, room, _, user) = RoomWithAccountPlayer(RoomStatus.Lobby);
+        var service = CreateService(repository);
+        await service.JoinAsPlayerAsync(room.Code, "real-token", CancellationToken.None); // đối chứng: chưa khóa thì vào được
+
+        user.LockedAt = Now;
+
+        await Assert.ThrowsAsync<AccountRejectedException>(() =>
+            service.JoinAsPlayerAsync(room.Code, "real-token", CancellationToken.None));
+    }
+
+    private static (FakeGameRepository Repository, Room Room, Player Player, User User) RoomWithAccountPlayer(RoomStatus status)
+    {
+        var room = NewRoom(status);
+        var user = new User { Id = Guid.NewGuid(), Email = "a@x.com", PasswordHash = "h", DisplayName = "Alice", CreatedAt = Now };
+        var player = NewPlayer(room.Id, "Alice", tokenHash: SessionTokenHasher.Hash("real-token"));
+        player.UserId = user.Id;
+        var repository = new FakeGameRepository { Room = room };
+        repository.Users.Add(user);
+        repository.Players.Add(player);
+        return (repository, room, player, user);
+    }
+
     // ---- Quy tắc trận hợp lệ và chủ phòng (US3) ----
 
     [Fact]

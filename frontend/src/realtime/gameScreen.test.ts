@@ -13,8 +13,17 @@ describe('getScreen', () => {
     expect(getScreen('connected', { status: null }, null)).toBe('connecting')
   })
 
-  it.each(['unknown', 'conflict', 'unauthorized', 'not_found'] as const)('JoinRoom lỗi %s khi chưa có RoomState thì hiện lỗi', (code) => {
+  it.each(['unknown', 'conflict', 'unauthorized'] as const)('JoinRoom lỗi %s khi chưa có RoomState thì hiện lỗi', (code) => {
     expect(getScreen('connected', { status: null }, joinError(code))).toBe('joinError')
+  })
+
+  it.each([
+    ['connected', null],
+    ['connected', 'Lobby'],
+    ['reconnecting', 'Lobby'],
+    ['disconnected', 'Lobby'],
+  ] as const)('phòng không còn (%s, RoomState %s) thì luôn báo, kể cả đã có RoomState hay mất kết nối', (connection, status) => {
+    expect(getScreen(connection, { status }, joinError('not_found'))).toBe('roomDeleted')
   })
 
   it('lỗi của method khác khi chưa có RoomState thì vẫn đang kết nối', () => {

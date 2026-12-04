@@ -97,6 +97,7 @@ public sealed class FakeGameRepository : IGameRepository
             Question = question,
             AnsweredPlayerIds = answeredPlayerIds,
             TotalPlayers = Players.Count,
+            IsAccountLocked = Users.Any(u => u.Id == player.UserId && u.LockedAt is not null),
         };
 
         var (answer, result) = work(snapshot);

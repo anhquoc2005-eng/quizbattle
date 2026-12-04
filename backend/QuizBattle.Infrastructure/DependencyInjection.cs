@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using QuizBattle.Application.Abstractions;
+using QuizBattle.Application.Admin;
 using QuizBattle.Application.AiQuota;
 using QuizBattle.Application.Auth;
 using QuizBattle.Application.Game;
@@ -40,6 +41,7 @@ public static class DependencyInjection
         services.AddScoped<IAvatarRepository, AvatarRepository>();
         services.AddScoped<IAiQuotaRepository, AiQuotaRepository>();
         services.AddScoped<IPracticeRepository, PracticeRepository>();
+        services.AddScoped<IAdminRepository, AdminRepository>();
         // Trần lượt AI theo ngày: sai giá trị (0, âm, chữ) thì ném lỗi ngay lúc khởi động, mọi môi trường.
         services.AddSingleton(AiQuotaOptions.Parse(configuration["Ai:DailyLimitPerUser"], configuration["Ai:DailyLimitGlobal"]));
         // XP ôn tập: số âm/chữ thì ném lỗi ngay lúc khởi động (tương đương ValidateOnStart); không bắt buộc, có mặc định 5/100.

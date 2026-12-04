@@ -1,5 +1,6 @@
 using QuizBattle.Application.Common;
 using QuizBattle.Domain.Entities;
+using QuizBattle.Domain.Enums;
 
 namespace QuizBattle.Application.Auth;
 
@@ -32,7 +33,7 @@ public sealed class AuthService(
 
         await userRepository.AddAsync(user, cancellationToken);
 
-        return BuildResponse(user);
+        return await BuildResponseAsync(user, cancellationToken);
     }
 
     public async Task<AuthResponse> LoginAsync(LoginRequest request, CancellationToken cancellationToken)
@@ -45,7 +46,13 @@ public sealed class AuthService(
             throw new UnauthorizedException(LoginFailedMessage);
         }
 
-        return BuildResponse(user);
+        // Chỉ kiểm sau khi đúng mật khẩu: người không biết mật khẩu không dò được email nào đã đăng ký hay bị khóa.
+        if (user.LockedAt is not null)
+        {
+            throw new ForbiddenException("Tài khoản đã bị khóa.", "ACCOUNT_LOCKED");
+        }
+
+        return await BuildResponseAsync(user, cancellationToken);
     }
 
     public async Task<UserDto> GetCurrentUserAsync(Guid userId, CancellationToken cancellationToken)
@@ -53,14 +60,18 @@ public sealed class AuthService(
         var user = await userRepository.FindByIdAsync(userId, cancellationToken)
             ?? throw new UnauthorizedException("Người dùng không tồn tại.");
 
-        return ToDto(user);
+        return ToDto(user, user.Role);
     }
 
-    private AuthResponse BuildResponse(User user)
+    private async Task<AuthResponse> BuildResponseAsync(User user, CancellationToken cancellationToken)
     {
         var token = tokenService.CreateToken(user);
-        return new AuthResponse(token.Token, token.ExpiresAt, ToDto(user));
+
+        // Đọc lại role ngay trước khi trả về: user được đọc trước bước kiểm mật khẩu (chậm) nên role của nó có thể đã cũ.
+        var access = await userRepository.GetAccessAsync(user.Id, cancellationToken)
+            ?? throw new UnauthorizedException("Người dùng không tồn tại.");
+        return new AuthResponse(token.Token, token.ExpiresAt, ToDto(user, access.Role));
     }
 
-    private static UserDto ToDto(User user) => new(user.Id, user.Email, user.DisplayName);
+    private static UserDto ToDto(User user, UserRole role) => new(user.Id, user.Email, user.DisplayName, role.ToCode());
 }

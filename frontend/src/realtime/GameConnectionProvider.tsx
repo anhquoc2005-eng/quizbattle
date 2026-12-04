@@ -1,4 +1,4 @@
-import { HubConnectionBuilder, LogLevel, type HubConnection } from '@microsoft/signalr'
+import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection } from '@microsoft/signalr'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { loadAuth } from '../api/tokenStorage'
 import type { AnswerAck, AnswerProgress, GameEnded, GameError, LeaderboardUpdated, PlayerJoined, PlayerLeft, QuestionEnded, QuestionStarted, RoomState } from '../types/game'
@@ -6,7 +6,8 @@ import { GameConnectionContext } from './gameConnectionContext'
 import { GAME_HUB_EVENTS, GAME_HUB_METHODS } from './events'
 import { gameReducer, initialGameState, type GameState } from './gameReducer'
 import { nextRetryDelayMs, reconnectPolicy } from './retryPolicy'
-import { isSessionReplaced, shouldIgnoreError } from './sessionErrors'
+import { isAccountRejected, isSessionReplaced, shouldIgnoreError } from './sessionErrors'
+import { useHostAccountCheck } from './useHostAccountCheck'
 
 const API_URL = import.meta.env.VITE_API_URL
 
@@ -45,6 +46,7 @@ export function GameConnectionProvider({
   const [lastError, setLastError] = useState<GameError | null>(null)
   const connectionRef = useRef<HubConnection | null>(null)
   const [retryTick, setRetryTick] = useState(0)
+  const checkHostAccount = useHostAccountCheck(!sessionToken)
 
   useEffect(() => {
     // StrictMode (dev) chạy effect 2 lần: mount -> cleanup ngay -> mount lại. "stopped" đánh dấu cleanup
@@ -55,9 +57,26 @@ export function GameConnectionProvider({
       // JWT chỉ dành cho chủ phòng: WebSocket gửi token qua query string, trang người chơi không được
       // làm lộ JWT của tài khoản đang đăng nhập trên cùng trình duyệt.
       .withUrl(`${API_URL}/hubs/game`, sessionToken ? {} : { accessTokenFactory: () => loadAuth()?.token ?? '' })
-      .withAutomaticReconnect(reconnectPolicy)
+      .withAutomaticReconnect({
+        nextRetryDelayInMilliseconds: (context) => {
+          // > 0 nghĩa là đã có lần nối lại thất bại. Không dựa vào retryReason: SignalR luôn truyền nó, kể cả khi vừa rớt mạng.
+          if (context.previousRetryCount > 0) checkHostAccount()
+          return reconnectPolicy.nextRetryDelayInMilliseconds(context)
+        },
+      })
       .configureLogging(LogLevel.Warning)
       .build()
+
+    const joinRoom = () =>
+      connection.invoke(GAME_HUB_METHODS.JOIN_ROOM, code, sessionToken ?? null).catch((error: unknown) => {
+        if (stopped) return
+        if (isAccountRejected(error)) {
+          checkHostAccount()
+          return
+        }
+        // Rớt mạng giữa lúc JoinRoom: client đang tự nối lại và sẽ JoinRoom lần nữa, chưa phải mất kết nối hẳn.
+        if (connection.state !== HubConnectionState.Reconnecting) setConnectionStatus('disconnected')
+      })
 
     connection.on(GAME_HUB_EVENTS.ROOM_STATE, (payload: RoomState) => dispatch({ type: 'ROOM_STATE', payload }))
     connection.on(GAME_HUB_EVENTS.PLAYER_JOINED, (payload: PlayerJoined) => dispatch({ type: 'PLAYER_JOINED', payload }))
@@ -78,7 +97,7 @@ export function GameConnectionProvider({
       setConnectionStatus('connected')
       // connectionId mới sau khi kết nối lại không còn trong group trên server - phải JoinRoom lại để
       // server thêm vào group và gửi RoomState đồng bộ lại, nếu không sẽ không nhận broadcast nữa.
-      void connection.invoke(GAME_HUB_METHODS.JOIN_ROOM, code, sessionToken ?? null)
+      void joinRoom()
     })
     connection.onclose(() => {
       if (!stopped) setConnectionStatus('disconnected')
@@ -96,14 +115,13 @@ export function GameConnectionProvider({
         () => {
           if (stopped) return
           setConnectionStatus('connected')
-          return connection.invoke(GAME_HUB_METHODS.JOIN_ROOM, code, sessionToken ?? null).catch(() => {
-            if (!stopped) setConnectionStatus('disconnected')
-          })
+          return joinRoom()
         },
         () => {
           // Nếu start() còn đang negotiate lúc bị stop() hủy (xem cleanup bên dưới), promise reject với lỗi
           // "stopped during negotiation" - không phải lỗi kết nối thật, bỏ qua khi đã chủ động dừng.
           if (stopped) return
+          checkHostAccount()
           const delay = nextRetryDelayMs(attempt, Date.now() - firstAttemptAt)
           if (delay === null) {
             setConnectionStatus('disconnected')
@@ -122,7 +140,20 @@ export function GameConnectionProvider({
       clearTimeout(retryTimer)
       void connection.stop()
     }
-  }, [code, sessionToken, retryTick])
+  }, [code, sessionToken, retryTick, checkHostAccount])
+
+  // Vẫn ném lại lỗi: component cần biết để phân biệt bị từ chối với mất kết nối.
+  const invokeAsHost = useCallback(
+    async (method: string) => {
+      try {
+        await connectionRef.current?.invoke(method)
+      } catch (error) {
+        if (isAccountRejected(error)) checkHostAccount()
+        throw error
+      }
+    },
+    [checkHostAccount],
+  )
 
   const reconnect = useCallback(() => {
     // Xóa lỗi cũ để màn quay về "Đang kết nối…" thay vì hiện lại lỗi JoinRoom của lần trước.
@@ -154,15 +185,9 @@ export function GameConnectionProvider({
       connectionStatus,
       lastError,
       clearError: () => setLastError(null),
-      startGame: async () => {
-        await connectionRef.current?.invoke(GAME_HUB_METHODS.START_GAME)
-      },
-      endQuestion: async () => {
-        await connectionRef.current?.invoke(GAME_HUB_METHODS.END_QUESTION)
-      },
-      nextQuestion: async () => {
-        await connectionRef.current?.invoke(GAME_HUB_METHODS.NEXT_QUESTION)
-      },
+      startGame: () => invokeAsHost(GAME_HUB_METHODS.START_GAME),
+      endQuestion: () => invokeAsHost(GAME_HUB_METHODS.END_QUESTION),
+      nextQuestion: () => invokeAsHost(GAME_HUB_METHODS.NEXT_QUESTION),
       submitAnswer: async (questionId, selectedIndex) => {
         const ack = (await connectionRef.current?.invoke<AnswerAck | null>(GAME_HUB_METHODS.SUBMIT_ANSWER, questionId, selectedIndex)) ?? null
         // ack = null nghĩa là filter backend đã bắt lỗi (xem sự kiện Error riêng) - không đánh dấu đã trả lời.
@@ -173,7 +198,7 @@ export function GameConnectionProvider({
       },
       reconnect,
     }),
-    [state, connectionStatus, lastError, reconnect],
+    [state, connectionStatus, lastError, reconnect, invokeAsHost],
   )
 
   return <GameConnectionContext.Provider value={value}>{children}</GameConnectionContext.Provider>

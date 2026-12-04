@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GameError } from '../types/game'
-import { isSessionReplaced, shouldDiscardSession, shouldIgnoreError } from './sessionErrors'
+import { isAccountRejected, isRoomDeleted, isSessionReplaced, shouldDiscardSession, shouldIgnoreError } from './sessionErrors'
 
 function error(overrides: Partial<GameError> = {}): GameError {
   return { method: 'JoinRoom', code: 'unauthorized', message: 'Phiên không hợp lệ.', ...overrides }
@@ -44,6 +44,44 @@ describe('session_replaced (cùng tài khoản vào lại từ thiết bị khá
 
   it('session_replaced không bị bỏ qua như conflict của EndQuestion/NextQuestion', () => {
     expect(shouldIgnoreError(error({ method: 'NextQuestion', code: 'session_replaced' }))).toBe(false)
+  })
+})
+
+describe('isRoomDeleted', () => {
+  it('chỉ JoinRoom + not_found mới là phòng không còn', () => {
+    expect(isRoomDeleted(error({ method: 'JoinRoom', code: 'not_found' }))).toBe(true)
+  })
+
+  it.each(['StartGame', 'SubmitAnswer', 'NextQuestion'])('%s + not_found -> không phải', (method) => {
+    expect(isRoomDeleted(error({ method, code: 'not_found' }))).toBe(false)
+  })
+
+  it.each(['unauthorized', 'conflict', 'session_replaced', 'unknown'] as const)('JoinRoom + %s -> không phải', (code) => {
+    expect(isRoomDeleted(error({ method: 'JoinRoom', code }))).toBe(false)
+  })
+})
+
+// Các chuỗi dưới đây chép NGUYÊN VĂN err.message in ra từ @microsoft/signalr 10.0.11 nối tới backend thật, trừ ca ghi "tự đặt".
+describe('isAccountRejected', () => {
+  it.each(['StartGame', 'EndQuestion', 'NextQuestion', 'JoinRoom'])('chuỗi thật khi %s bị từ chối -> đúng', (method) => {
+    expect(isAccountRejected(new Error(`An unexpected error occurred invoking '${method}' on the server. HubException: ACCOUNT_REJECTED`))).toBe(true)
+  })
+
+  it.each([
+    ['invoke sau khi đã ngắt kết nối', "Cannot send data if the connection is not in the 'Connected' State."],
+    [
+      'start() bằng token đã vô hiệu',
+      'Failed to complete negotiation with the server: Error: {"type":"https://tools.ietf.org/html/rfc9110#section-15.5.2","title":"Unauthorized","status":401}: Status code \'401\'',
+    ],
+    ['lỗi ngoài dự kiến, không có mã (tự đặt)', "An unexpected error occurred invoking 'StartGame' on the server."],
+    ['mã nằm giữa chuỗi (tự đặt)', 'HubException: ACCOUNT_REJECTED, nhưng đây là phần khác'],
+  ])('%s -> không phải', (_name, message) => {
+    expect(isAccountRejected(new Error(message))).toBe(false)
+  })
+
+  it('không phải Error -> không phải', () => {
+    expect(isAccountRejected('HubException: ACCOUNT_REJECTED')).toBe(false)
+    expect(isAccountRejected(null)).toBe(false)
   })
 })
 

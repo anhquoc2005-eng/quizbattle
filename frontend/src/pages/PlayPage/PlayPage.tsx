@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router'
 import { clearPlayerSession, loadPlayerSession } from '../../api/playerSession'
 import { GameConnectionProvider } from '../../realtime/GameConnectionProvider'
 import { getScreen } from '../../realtime/gameScreen'
-import { isSessionReplaced, shouldDiscardSession } from '../../realtime/sessionErrors'
+import { shouldDiscardSession } from '../../realtime/sessionErrors'
 import { useGameConnection } from '../../realtime/useGameConnection'
 import { PlayFinished } from './PlayFinished'
 import { PlayLobby } from './PlayLobby'
@@ -43,14 +43,15 @@ function PlayPageContent({ code }: { code: string }) {
 
     if (shouldDiscardSession(lastError)) {
       clearPlayerSession(code)
-      navigate(`/join?code=${code}`, { replace: true, state: isSessionReplaced(lastError) ? { notice: lastError.message } : undefined })
+      // Luôn kèm lý do của server: bị khóa, phiên sai và sai phòng dùng chung mã unauthorized, chỉ khác câu thông báo.
+      navigate(`/join?code=${code}`, { replace: true, state: { notice: lastError.message } })
     }
   }, [lastError, code, navigate])
 
   const screen = getScreen(connectionStatus, state, lastError)
 
   // Lỗi làm hỏng phiên thì effect trên đang chuyển về /join - giữ màn "Đang kết nối…" trong lúc chuyển.
-  if (screen === 'connecting' || (screen === 'joinError' && lastError && shouldDiscardSession(lastError))) {
+  if (screen === 'connecting' || screen === 'roomDeleted' || (screen === 'joinError' && lastError && shouldDiscardSession(lastError))) {
     return (
       <main className="col flex min-h-dvh items-center justify-center">
         <p className="text-muted">Đang kết nối…</p>

@@ -31,6 +31,24 @@ public sealed class GameHubExceptionFilterTests
         Assert.Equal(nameof(DummyHub.SubmitAnswer), error.Method);
     }
 
+    [Fact]
+    public async Task GameHubExceptionFilter_AccountRejected_SendsUnauthorizedErrorThenThrowsFixedCode()
+    {
+        var client = new CapturingClientProxy();
+        var filter = new GameHubExceptionFilter(new FakeHubContext(client), NullLogger<GameHubExceptionFilter>.Instance);
+        var invocation = new HubInvocationContext(
+            new FakeCallerContext("conn-1"), new ServiceCollection().BuildServiceProvider(), new DummyHub(),
+            typeof(DummyHub).GetMethod(nameof(DummyHub.SubmitAnswer))!, []);
+
+        var thrown = await Assert.ThrowsAsync<HubException>(async () =>
+            await filter.InvokeMethodAsync(invocation, _ => throw new AccountRejectedException("Tài khoản đã bị khóa.")));
+
+        Assert.Equal("ACCOUNT_REJECTED", thrown.Message);
+        Assert.Equal(
+            new GameErrorDto(nameof(DummyHub.SubmitAnswer), "unauthorized", "Tài khoản đã bị khóa."),
+            Assert.IsType<GameErrorDto>(Assert.Single(client.Args!)));
+    }
+
     private sealed class DummyHub : Hub
     {
         public void SubmitAnswer()

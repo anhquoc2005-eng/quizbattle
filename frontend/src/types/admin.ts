@@ -51,13 +51,14 @@ export interface AdminAdjustment {
 
 export type AdminActionType = 'lock_user' | 'unlock_user' | 'delete_room' | 'adjust_coins' | 'adjust_xp'
 
-/** Khớp AdminActionDto. Người bị tác động chỉ có id vì tài khoản có thể đã bị xóa. */
+/** Khớp AdminActionDto. `targetDisplayName` null khi tài khoản đích đã bị xóa (hoặc dòng xóa phòng). */
 export interface AdminActionEntry {
   id: string
   adminUserId: string
   adminDisplayName: string
   action: AdminActionType
   targetUserId: string | null
+  targetDisplayName: string | null
   targetRoomCode: string | null
   amount: number | null
   note: string | null

@@ -7,6 +7,7 @@ public sealed record AdminActionDto(
     string AdminDisplayName,
     string Action,
     Guid? TargetUserId,
+    string? TargetDisplayName,
     string? TargetRoomCode,
     int? Amount,
     string? Note,

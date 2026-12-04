@@ -185,6 +185,42 @@ public sealed class AdminAccessHttpTests(DatabaseFixture fixture) : HttpTestBase
         Assert.Equal("ABC123", room.GetProperty("targetRoomCode").GetString());
     }
 
+    [RequiresDatabaseFact]
+    public async Task Actions_TargetDisplayName_NameWhenUserExists_NullWhenDeletedOrRoom()
+    {
+        var (adminId, admin) = await Factory.CreateAdminClientAsync(Fixture);
+        var existingId = Guid.NewGuid();
+        var deletedId = Guid.NewGuid();
+        // 2998: dưới các dòng 2999 của Actions_AreNewestFirstAndPaged (cùng DB) nhưng vẫn trên mọi dòng thời gian thật.
+        var start = new DateTimeOffset(2998, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var existing = NewAction(adminId, AdminActionType.LockUser, start, targetUserId: existingId);
+        var deleted = NewAction(adminId, AdminActionType.AdjustCoins, start, targetUserId: deletedId, amount: 5, note: "Bù Xu");
+        var room = NewAction(adminId, AdminActionType.DeleteRoom, start, roomCode: "DEL123");
+
+        await using (var db = Fixture.CreateContext())
+        {
+            foreach (var (id, name) in new[] { (existingId, "Người nhận"), (deletedId, "Sẽ bị xóa") })
+            {
+                db.Users.Add(new User
+                {
+                    Id = id, Email = $"{id:N}@test.local", DisplayName = name, CreatedAt = DateTimeOffset.UtcNow, PasswordHash = "unused",
+                });
+            }
+            db.AdminActions.AddRange(existing, deleted, room);
+            await db.SaveChangesAsync();
+        }
+        // Không có FK từ nhật ký tới Users nên xóa được tài khoản đích; nhật ký vẫn còn.
+        await ExecuteAsync($"""DELETE FROM "Users" WHERE "Id" = {deletedId}""");
+
+        var items = (await GetPageAsync(admin, page: 1, pageSize: 50)).GetProperty("items").EnumerateArray()
+            .ToDictionary(i => i.GetProperty("id").GetGuid());
+
+        Assert.Equal("Người nhận", items[existing.Id].GetProperty("targetDisplayName").GetString());
+        Assert.Equal(JsonValueKind.Null, items[deleted.Id].GetProperty("targetDisplayName").ValueKind);
+        Assert.Equal(deletedId, items[deleted.Id].GetProperty("targetUserId").GetGuid());
+        Assert.Equal(JsonValueKind.Null, items[room.Id].GetProperty("targetDisplayName").ValueKind);
+    }
+
     // ---- Role trong UserDto ----
 
     [RequiresDatabaseFact]

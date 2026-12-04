@@ -146,13 +146,19 @@ public sealed class AdminRepository(AppDbContext db) : IAdminRepository
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Join(db.Users, a => a.AdminUserId, u => u.Id, (a, u) => new { Action = a, u.DisplayName })
+            // LEFT JOIN: TargetUserId không có FK, tài khoản đích có thể đã bị xóa (hoặc là dòng xóa phòng) → tên null.
+            .GroupJoin(db.Users, x => x.Action.TargetUserId, u => (Guid?)u.Id, (x, targets) => new { x, targets })
+            .SelectMany(g => g.targets.DefaultIfEmpty(), (g, t) => new
+            {
+                g.x.Action, g.x.DisplayName, TargetDisplayName = t == null ? null : t.DisplayName,
+            })
             .OrderByDescending(x => x.Action.CreatedAt).ThenByDescending(x => x.Action.Id) // JOIN không bảo đảm giữ thứ tự của trang
             .ToListAsync(cancellationToken);
 
         var items = rows
             .Select(x => new AdminActionDto(
                 x.Action.Id, x.Action.AdminUserId, x.DisplayName, x.Action.Action.ToCode(), x.Action.TargetUserId,
-                x.Action.TargetRoomCode, x.Action.Amount, x.Action.Note, x.Action.CreatedAt))
+                x.TargetDisplayName, x.Action.TargetRoomCode, x.Action.Amount, x.Action.Note, x.Action.CreatedAt))
             .ToList();
         return new PagedResult<AdminActionDto>(items, page, pageSize, totalCount);
     }

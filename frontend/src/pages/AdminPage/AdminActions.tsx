@@ -40,12 +40,17 @@ function ActionRow({ entry }: { entry: AdminActionEntry }) {
       <p className="flex min-w-0 flex-wrap items-baseline gap-x-3">
         <span className="font-semibold tabular-nums">{describeAction(entry)}</span>
         {entry.targetRoomCode && <span className="tabular-nums text-accent">{entry.targetRoomCode}</span>}
-        {/* Nhật ký chỉ có id của người bị tác động: hiện phần đầu, đầy đủ ở title. */}
-        {entry.targetUserId && (
-          <span className="tabular-nums text-muted" title={entry.targetUserId}>
-            Tài khoản {entry.targetUserId.slice(0, 8)}
-          </span>
-        )}
+        {entry.targetUserId &&
+          (entry.targetDisplayName ? (
+            <span className="name-truncate text-muted" title={`${entry.targetDisplayName} (${entry.targetUserId})`}>
+              {entry.targetDisplayName}
+            </span>
+          ) : (
+            // Tài khoản đích đã bị xóa: chỉ còn id, hiện phần đầu, đầy đủ ở title.
+            <span className="tabular-nums text-muted" title={entry.targetUserId}>
+              Tài khoản {entry.targetUserId.slice(0, 8)}
+            </span>
+          ))}
       </p>
       {entry.note && <p className="name-wrap">{entry.note}</p>}
       <p className="flex min-w-0 items-baseline gap-2 text-xs text-faint">

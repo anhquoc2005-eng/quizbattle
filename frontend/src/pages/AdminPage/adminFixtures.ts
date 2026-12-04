@@ -30,7 +30,7 @@ export function adminRoom(overrides: Partial<AdminRoom> = {}): AdminRoom {
 export function adminAction(overrides: Partial<AdminActionEntry> = {}): AdminActionEntry {
   return {
     id: 'cccccccc-0000-0000-0000-000000000003', adminUserId: ADMIN_ID, adminDisplayName: 'Quản trị', action: 'adjust_coins',
-    targetUserId: 'bbbbbbbb-0000-0000-0000-000000000002', targetRoomCode: null, amount: -15, note: 'Hoàn tác thưởng sai',
+    targetUserId: 'bbbbbbbb-0000-0000-0000-000000000002', targetDisplayName: null, targetRoomCode: null, amount: -15, note: 'Hoàn tác thưởng sai',
     createdAt: '2026-12-01T05:00:00Z', ...overrides,
   }
 }

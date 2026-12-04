@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using QuizBattle.Application.Common;
@@ -9,6 +10,9 @@ namespace QuizBattle.Infrastructure.Persistence;
 
 public sealed class RoomRepository(AppDbContext db) : IRoomRepository
 {
+    /// <summary>CHỈ DÀNH CHO TEST đặt false: xóa phòng chỉ khóa dòng chủ phòng, để chứng minh thiếu bước khóa thì deadlock.</summary>
+    internal bool LockAffectedUsers { get; set; } = true;
+
     public async Task AddAsync(Room room, CancellationToken cancellationToken)
     {
         db.Rooms.Add(room);
@@ -74,8 +78,26 @@ public sealed class RoomRepository(AppDbContext db) : IRoomRepository
     public Task<Room?> FindEntityByCodeForUserAsync(Guid hostUserId, string code, CancellationToken cancellationToken) =>
         db.Rooms.AsNoTracking().SingleOrDefaultAsync(r => r.HostUserId == hostUserId && r.Code == code, cancellationToken);
 
-    public Task<int> DeleteDeletableAsync(Guid hostUserId, string code, CancellationToken cancellationToken) =>
-        db.Rooms
-            .Where(r => r.HostUserId == hostUserId && r.Code == code && (r.Status == RoomStatus.Draft || r.Status == RoomStatus.Finished))
-            .ExecuteDeleteAsync(cancellationToken);
+    public async Task<RoomDeletionResult> DeleteDeletableAsync(Guid hostUserId, string code, CancellationToken cancellationToken)
+    {
+        // READ COMMITTED tường minh: sau khi hết chờ khóa phải thấy trạng thái vừa commit (ví dụ vừa mở phòng sang Lobby).
+        // await using: exception nào cũng rollback và nhả khóa.
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+
+        var (room, _) = await db.LockRoomForDeletionAsync(
+            code, hostUserId, cancellationToken, LockAffectedUsers, requiredHostUserId: hostUserId);
+        if (room is null)
+        {
+            return RoomDeletionResult.NotFound;
+        }
+
+        if (room.Status is not (RoomStatus.Draft or RoomStatus.Finished))
+        {
+            return RoomDeletionResult.NotDeletable;
+        }
+
+        await db.Rooms.Where(r => r.Id == room.Id).ExecuteDeleteAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return RoomDeletionResult.Deleted;
+    }
 }

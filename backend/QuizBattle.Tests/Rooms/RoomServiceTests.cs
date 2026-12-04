@@ -76,8 +76,33 @@ public sealed class RoomServiceTests
         repository.Seed(owner, new Room { Id = Guid.NewGuid(), Code = "ABCDEF", HostUserId = owner, Topic = "Java", Status = RoomStatus.Lobby, QuestionTimeLimitSeconds = 20, CreatedAt = DateTimeOffset.UtcNow });
         var service = CreateService(repository, new FakeRoomCodeGenerator());
 
-        await Assert.ThrowsAsync<ConflictException>(() =>
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
             service.DeleteRoomAsync(owner, "ABCDEF", CancellationToken.None));
+        Assert.Equal("Chỉ xóa được phòng ở trạng thái Draft hoặc Finished.", error.Message);
+    }
+
+    [Fact]
+    public async Task DeleteRoom_OtherUsersRoom_ThrowsNotFound()
+    {
+        var owner = Guid.NewGuid();
+        var repository = new FakeRoomRepository();
+        repository.Seed(owner, new Room { Id = Guid.NewGuid(), Code = "ABCDEF", HostUserId = owner, Topic = "Java", Status = RoomStatus.Draft, QuestionTimeLimitSeconds = 20, CreatedAt = DateTimeOffset.UtcNow });
+        var service = CreateService(repository, new FakeRoomCodeGenerator());
+
+        var error = await Assert.ThrowsAsync<NotFoundException>(() =>
+            service.DeleteRoomAsync(Guid.NewGuid(), "abcdef", CancellationToken.None));
+        Assert.Equal("Không tìm thấy phòng.", error.Message);
+    }
+
+    [Fact]
+    public async Task DeleteRoom_OwnFinishedRoom_LowercaseCode_Succeeds()
+    {
+        var owner = Guid.NewGuid();
+        var repository = new FakeRoomRepository();
+        repository.Seed(owner, new Room { Id = Guid.NewGuid(), Code = "ABCDEF", HostUserId = owner, Topic = "Java", Status = RoomStatus.Finished, QuestionTimeLimitSeconds = 20, CreatedAt = DateTimeOffset.UtcNow });
+        var service = CreateService(repository, new FakeRoomCodeGenerator());
+
+        await service.DeleteRoomAsync(owner, "abcdef", CancellationToken.None);
     }
 
     private static RoomService CreateService(FakeRoomRepository repository, FakeRoomCodeGenerator codeGenerator) =>
@@ -141,14 +166,16 @@ public sealed class RoomServiceTests
             return Task.FromResult<Room?>(null);
         }
 
-        public Task<int> DeleteDeletableAsync(Guid hostUserId, string code, CancellationToken cancellationToken)
+        public Task<RoomDeletionResult> DeleteDeletableAsync(Guid hostUserId, string code, CancellationToken cancellationToken)
         {
-            var deletable = _seededRoom is not null
-                && _seededOwnerId == hostUserId
-                && _seededRoom.Code == code
-                && _seededRoom.Status is RoomStatus.Draft or RoomStatus.Finished;
+            if (_seededRoom is null || _seededOwnerId != hostUserId || _seededRoom.Code != code)
+            {
+                return Task.FromResult(RoomDeletionResult.NotFound);
+            }
 
-            return Task.FromResult(deletable ? 1 : 0);
+            return Task.FromResult(_seededRoom.Status is RoomStatus.Draft or RoomStatus.Finished
+                ? RoomDeletionResult.Deleted
+                : RoomDeletionResult.NotDeletable);
         }
     }
 }

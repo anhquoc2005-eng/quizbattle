@@ -286,45 +286,11 @@ public sealed class AdminRoomDeletionConcurrencyTests(DatabaseFixture fixture, I
 
     // ---- Hỗ trợ ----
 
-    /// <summary>
-    /// Chạy bên thứ nhất tới khi nó bị holder chặn, rồi bên thứ hai tới khi cả hai đều bị chặn, rồi nhả. Trả kết quả theo thứ
-    /// tự (lệnh xóa của admin, luồng kia), không phụ thuộc bên nào chạy trước.
-    /// </summary>
-    private static async Task<(HttpResponseMessage Delete, T Other)> RunOrderedAsync<T>(
-        UserRowHolder holder, bool deleteFirst, Func<Task<HttpResponseMessage>> delete, Func<Task<T>> other)
-    {
-        Task<HttpResponseMessage> deleting;
-        Task<T> otherRunning;
-        if (deleteFirst)
-        {
-            deleting = Task.Run(delete);
-            await holder.WaitUntilBlockingAsync(1, deleting);
-            otherRunning = Task.Run(other);
-        }
-        else
-        {
-            otherRunning = Task.Run(other);
-            await holder.WaitUntilBlockingAsync(1, otherRunning);
-            deleting = Task.Run(delete);
-        }
-
-        await holder.WaitUntilBlockingAsync(2, deleting, otherRunning);
-        await holder.ReleaseAsync();
-        return (await deleting, await otherRunning);
-    }
-
     private async Task AssertDeletedWithOneActionAsync(SeededMatch match, Guid requestId)
     {
         Assert.Null(await GetStatusAsync(match.RoomId));
         Assert.Equal(match.Code, Assert.Single(await GetActionsAsync(requestId)).TargetRoomCode);
     }
-
-    private static string OrderName(bool deleteFirst) => deleteFirst ? "xóa trước" : "xóa sau";
-
-    private static void AssertStatus(int round, bool deleteFirst, HttpStatusCode expected, HttpResponseMessage response) =>
-        Assert.True(
-            response.StatusCode == expected,
-            $"Vòng {round + 1} ({OrderName(deleteFirst)}), {response.RequestMessage?.Method} {response.RequestMessage?.RequestUri?.AbsolutePath}: cần {(int)expected}, nhận {(int)response.StatusCode}");
 
     private void Report(DeadlockCounter deadlocks)
     {

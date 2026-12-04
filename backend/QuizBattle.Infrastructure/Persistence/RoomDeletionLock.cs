@@ -4,8 +4,7 @@ using QuizBattle.Domain.Entities;
 namespace QuizBattle.Infrastructure.Persistence;
 
 /// <summary>
-/// Khóa trước khi xóa phòng, dùng chung cho mọi luồng xóa phòng. Hiện chỉ admin dùng; luồng chủ phòng chưa dùng nên vẫn có
-/// thể deadlock (specs/006-admin/spec.md, mục Hạn chế đã biết).
+/// Khóa trước khi xóa phòng, dùng chung cho mọi luồng xóa phòng: admin (AdminRepository) và chủ phòng (RoomRepository).
 /// </summary>
 internal static class RoomDeletionLock
 {
@@ -24,8 +23,13 @@ internal static class RoomDeletionLock
     /// </para>
     /// </summary>
     /// <param name="lockAffectedUsers">CHỈ DÀNH CHO TEST đặt false, để chứng minh thiếu bước khóa này thì deadlock.</param>
+    /// <param name="requiredHostUserId">
+    /// Luồng chủ phòng truyền Id của mình. Phòng của người khác thì coi như không tồn tại (trả Room = null) và KHÔNG khóa Users
+    /// của người khác: kiểm ngay sau khi khóa phòng, trước khi đọc danh sách người bị ảnh hưởng.
+    /// </param>
     public static async Task<(Room? Room, List<User> Users)> LockRoomForDeletionAsync(
-        this AppDbContext db, string code, Guid actorUserId, CancellationToken cancellationToken, bool lockAffectedUsers = true)
+        this AppDbContext db, string code, Guid actorUserId, CancellationToken cancellationToken, bool lockAffectedUsers = true,
+        Guid? requiredHostUserId = null)
     {
         if (db.Database.CurrentTransaction is null)
         {
@@ -36,6 +40,10 @@ internal static class RoomDeletionLock
             .FromSqlInterpolated($"SELECT * FROM \"Rooms\" WHERE \"Code\" = {code} FOR UPDATE")
             .AsNoTracking()
             .SingleOrDefaultAsync(cancellationToken);
+        if (room is not null && requiredHostUserId is not null && room.HostUserId != requiredHostUserId)
+        {
+            room = null;
+        }
 
         // Phải đọc SAU khi khóa phòng: thêm thưởng hay lượt ôn mới đều cần KEY SHARE trên phòng, nên từ đây danh sách không tăng.
         Guid[] userIds = [actorUserId];

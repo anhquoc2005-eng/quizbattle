@@ -162,9 +162,7 @@ Hiện muốn xem số liệu, khóa tài khoản phá rối, xóa phòng hoặc
 - RequestId chỉ chặn gửi lại trong cùng một lần mở hộp thoại. Đóng rồi mở lại sẽ sinh RequestId mới, nên admin cần xem nhật ký trước khi thử lại.
 - Không xóa được bằng SQL một tài khoản đã từng thực hiện thao tác admin (FK `RESTRICT`).
 - Người vào phòng đúng lúc phòng bị xóa có thể lỡ thông báo; thao tác kế tiếp của họ sẽ báo lỗi.
-- **Chủ phòng xóa phòng có thể gây deadlock hoặc 500** (có từ trước tính năng này, chưa sửa). Luồng admin không bị hai lỗi dưới đây. Đây là ưu tiên số 1 sau khi merge: gọi lại `LockRoomForDeletionAsync` trong luồng chủ phòng (`tasks.md`, mục Việc sau Admin). Nguyên nhân ở `plan.md`, mục Xóa phòng.
-  - Deadlock `40P01` khi chồng với nộp ôn tập trên phòng đó, hoặc với chốt thưởng của phòng khác có chung người chơi. Postgres hủy một bên và rollback bên đó. Request HTTP bị hủy nhận 500; lệnh trên hub bị hủy thì client nhận `Error/unknown`.
-  - `23503` → 500 cho bên nộp ôn tập nếu người ôn không có thưởng của phòng đó, ví dụ chủ phòng tự ôn mà không chơi.
+- **Người không phải chủ phòng mà đoán đúng mã** vẫn giữ `FOR UPDATE` trên dòng `Rooms` trong một transaction ngắn rồi mới nhận 404, vì quyền sở hữu chỉ được kiểm sau khi khóa phòng. Họ không khóa `Users` của người khác. Chấp nhận.
 - **Bắt đầu lượt ôn đúng lúc phòng bị xóa** (bởi admin hoặc chủ phòng) có thể gặp `23503` → 500: code đọc phòng rồi mới `INSERT` mà không khóa phòng. Kết luận này từ đọc code, chưa tái hiện.
 - **Nộp lại một câu đã chấm sau khi phòng bị xóa** trả 404 `not_found`, không phát lại kết quả cũ, vì câu hỏi được kiểm trước bước phát lại.
 - **Tổng kết lượt ôn sau khi phòng bị xóa** có thể hiện `answeredCount = 0` nhưng `correctCount > 0`: số câu đã làm chỉ đếm câu hỏi còn tồn tại, còn số câu đúng và XP tính theo các đáp án còn lưu. XP không bị mất.

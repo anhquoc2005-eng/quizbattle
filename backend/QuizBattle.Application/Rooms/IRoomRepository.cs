@@ -14,6 +14,6 @@ public interface IRoomRepository
     /// <summary>Lấy entity Room (không phải DTO) để Service đọc Id/Status/Topic khi xử lý câu hỏi.</summary>
     Task<Room?> FindEntityByCodeForUserAsync(Guid hostUserId, string code, CancellationToken cancellationToken);
 
-    /// <summary>Xóa nếu thuộc đúng user, đúng mã và đang Draft/Finished. Trả số dòng đã xóa (0 hoặc 1).</summary>
-    Task<int> DeleteDeletableAsync(Guid hostUserId, string code, CancellationToken cancellationToken);
+    /// <summary>Khóa phòng rồi xóa nếu thuộc đúng user và đang Draft/Finished. Chủ và trạng thái được kiểm SAU khi khóa.</summary>
+    Task<RoomDeletionResult> DeleteDeletableAsync(Guid hostUserId, string code, CancellationToken cancellationToken);
 }

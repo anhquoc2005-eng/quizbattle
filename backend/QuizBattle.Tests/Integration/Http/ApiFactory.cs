@@ -10,6 +10,7 @@ using QuizBattle.Application.Admin;
 using QuizBattle.Application.Auth;
 using QuizBattle.Application.Common;
 using QuizBattle.Application.Questions;
+using QuizBattle.Application.Rooms;
 using QuizBattle.Domain.Entities;
 using QuizBattle.Domain.Enums;
 using QuizBattle.Infrastructure.Persistence;
@@ -102,8 +103,22 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             });
         }));
 
+    /// <summary>Như <see cref="WithAdminRepository"/> nhưng cho RoomRepository (luồng chủ phòng).</summary>
+    internal WebApplicationFactory<Program> WithRoomRepository(Action<RoomRepository> configure) =>
+        WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IRoomRepository>();
+            services.AddScoped<IRoomRepository>(provider =>
+            {
+                var repository = new RoomRepository(provider.GetRequiredService<AppDbContext>());
+                configure(repository);
+                return repository;
+            });
+        }));
+
     /// <summary>Tạo user thẳng vào DB tạm rồi lấy JWT từ ITokenService thật (không qua /register vì rate limit "auth").</summary>
-    public Task<(Guid UserId, HttpClient Client)> CreateUserClientAsync(DatabaseFixture fixture) => CreateClientAsync(fixture, UserRole.User);
+    public Task<(Guid UserId, HttpClient Client)> CreateUserClientAsync(DatabaseFixture fixture, string? idPrefix = null) =>
+        CreateClientAsync(fixture, UserRole.User, idPrefix);
 
     /// <summary>
     /// Như <see cref="CreateUserClientAsync"/> nhưng tài khoản có quyền admin ngay từ đầu. idPrefix: xem <see cref="MatchTestData.UserAsync"/>.

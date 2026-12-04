@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.SignalR;
@@ -24,6 +25,40 @@ public abstract class AdminRoomTestBase(DatabaseFixture fixture) : HttpTestBase(
         client.DefaultRequestHeaders.Authorization = original.DefaultRequestHeaders.Authorization;
         return client;
     }
+
+    /// <summary>
+    /// Chạy bên thứ nhất tới khi nó bị holder chặn, rồi bên thứ hai tới khi cả hai đều bị chặn, rồi nhả. Trả kết quả theo thứ
+    /// tự (lệnh xóa, luồng kia), không phụ thuộc bên nào chạy trước.
+    /// </summary>
+    protected static async Task<(HttpResponseMessage Delete, T Other)> RunOrderedAsync<T>(
+        UserRowHolder holder, bool deleteFirst, Func<Task<HttpResponseMessage>> delete, Func<Task<T>> other)
+    {
+        Task<HttpResponseMessage> deleting;
+        Task<T> otherRunning;
+        if (deleteFirst)
+        {
+            deleting = Task.Run(delete);
+            await holder.WaitUntilBlockingAsync(1, deleting);
+            otherRunning = Task.Run(other);
+        }
+        else
+        {
+            otherRunning = Task.Run(other);
+            await holder.WaitUntilBlockingAsync(1, otherRunning);
+            deleting = Task.Run(delete);
+        }
+
+        await holder.WaitUntilBlockingAsync(2, deleting, otherRunning);
+        await holder.ReleaseAsync();
+        return (await deleting, await otherRunning);
+    }
+
+    protected static string OrderName(bool deleteFirst) => deleteFirst ? "xóa trước" : "xóa sau";
+
+    protected static void AssertStatus(int round, bool deleteFirst, HttpStatusCode expected, HttpResponseMessage response) =>
+        Assert.True(
+            response.StatusCode == expected,
+            $"Vòng {round + 1} ({OrderName(deleteFirst)}), {response.RequestMessage?.Method} {response.RequestMessage?.RequestUri?.AbsolutePath}: cần {(int)expected}, nhận {(int)response.StatusCode}");
 
     protected static string TokenOf(HttpClient client) => client.DefaultRequestHeaders.Authorization!.Parameter!;
 

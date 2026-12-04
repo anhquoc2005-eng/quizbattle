@@ -115,7 +115,7 @@ public sealed class QuestionServiceTests
         public Task<RoomResponse?> FindSummaryByCodeForUserAsync(Guid hostUserId, string code, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task<int> DeleteDeletableAsync(Guid hostUserId, string code, CancellationToken cancellationToken) =>
+        public Task<RoomDeletionResult> DeleteDeletableAsync(Guid hostUserId, string code, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task<Room?> FindEntityByCodeForUserAsync(Guid hostUserId, string code, CancellationToken cancellationToken) =>

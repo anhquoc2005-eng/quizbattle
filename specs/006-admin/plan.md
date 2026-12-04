@@ -229,7 +229,7 @@ Một câu khóa cả hai theo `Id` giữ đúng thứ tự mà `CLAUDE.md:60` y
 | Tạo phòng; bắt đầu lượt ôn tập | Không khóa tường minh. INSERT lấy KEY SHARE 1 dòng `Users` (lượt ôn tập thêm `Rooms`) |
 | Đăng ký; xác thực | INSERT dòng mới; chỉ đọc |
 | **Admin xóa phòng** (`AdminRepository.DeleteRoomAsync`, qua `LockRoomForDeletionAsync`) | 1 dòng `Rooms` `FOR UPDATE` → đọc danh sách Id → `Users` {admin, người có `MatchRewards`, người có `PracticeSessions` của phòng}, một câu `ORDER BY "Id" FOR SHARE` → `DELETE Rooms`: CASCADE và SET NULL, KEY SHARE `Users` của dòng thưởng (đã giữ) → INSERT `AdminActions` (KEY SHARE dòng admin, đã giữ) |
-| Chủ phòng xóa phòng (`RoomRepository.DeleteDeletableAsync`) | `DELETE Rooms` → CASCADE và SET NULL → KEY SHARE `Users` của từng dòng thưởng, **không theo thứ tự `Id`** và **sau khi** đã xóa `Questions`. Chưa khóa trước nên **có thể deadlock** (xem Hạn chế đã biết) |
+| **Chủ phòng xóa phòng** (`RoomRepository.DeleteDeletableAsync`, qua `LockRoomForDeletionAsync` với `requiredHostUserId`) | Như admin xóa phòng, actor là chủ phòng: 1 dòng `Rooms` `FOR UPDATE` → phòng của người khác thì coi như không có (404) và chỉ khóa dòng actor → `Users` {chủ phòng, người có thưởng, người có lượt ôn}, một câu `ORDER BY "Id" FOR SHARE` → kiểm `Draft`/`Finished` (409) → `DELETE Rooms`. Không ghi nhật ký |
 
 **Cặp có thể deadlock** (cần ít nhất hai luồng giữ một dòng rồi chờ dòng khác):
 - **Chốt thưởng × chỉnh Xu/XP, khi trận có cả admin và đích** là cặp nguy hiểm nhất, vì cả hai đều khóa nhiều dòng `Users`. Chốt thưởng **có** khóa theo `Id`, thao tác admin cũng vậy và không chờ `Rooms`, nên không tạo vòng chờ. Nếu chỉ khóa đích (M6) mà admin.Id < đích.Id thì có vòng chờ: thao tác admin giữ đích, chờ dòng admin ở FK; chốt thưởng giữ dòng admin, chờ đích. Chốt thưởng khóa ngược `Id` (M20) cũng gây deadlock.
@@ -257,7 +257,7 @@ Sau commit, nếu trạng thái trước khi xóa là Lobby → RoomDeletedAsync
 - Bước 5 đứng trước bước 6 vì lần gửi lại luôn thấy phòng đã mất.
 - `JoinPlayer`, `StartGame` và timer cũng khóa dòng phòng bằng `FOR UPDATE`, nên trạng thái đọc sau khi có khóa là trạng thái mới nhất. Ai xếp hàng ở khóa `FOR UPDATE` này tới khi phòng bị xóa thì nhận 404.
 - `ExecuteDeleteAsync` chạy ngay trong transaction đang mở.
-- Bước 1–3 nằm trong hàm dùng chung `LockRoomForDeletionAsync`. Task sửa luồng chủ phòng sẽ gọi lại hàm này. Hàm báo lỗi nếu chưa mở transaction, vì khi đó khóa bị nhả ngay sau mỗi câu. Entity trả về không được theo dõi nên luôn là bản mới nhất, không cần `EnsureNotTracked`.
+- Bước 1–3 nằm trong hàm dùng chung `LockRoomForDeletionAsync`, luồng chủ phòng cũng gọi hàm này. Luồng chủ phòng truyền thêm `requiredHostUserId`: phòng của người khác được coi như không có **ngay sau bước 1**, nên người không phải chủ phòng không khóa `Users` của ai ngoài chính mình. Hàm báo lỗi nếu chưa mở transaction, vì khi đó khóa bị nhả ngay sau mỗi câu. Entity trả về không được theo dõi nên luôn là bản mới nhất, không cần `EnsureNotTracked`.
 - **Danh sách Id phải đọc sau khi khóa phòng.** Thêm thưởng hay lượt ôn cho phòng đều cần KEY SHARE trên dòng phòng, nên sau bước 1 danh sách không thể tăng. Nếu đọc trước, một lượt ôn vừa commit trong lúc chờ khóa phòng sẽ bị sót (M24).
 
 **Vì sao phải khóa cả tài khoản của người khác**
@@ -286,7 +286,7 @@ Người ôn **không có thưởng** (chủ phòng tự ôn mà không chơi) k
 | (a) Chốt thưởng phòng **khác**, admin có hoặc không là người chơi | Không chung `Rooms`, chung `Users` | Cả hai khóa `Users` bằng một câu theo `Id`, nên không có vòng chờ. Lúc xóa, mọi dòng `Users` mà FK cần đã được giữ. Khóa kiểu cũ thì **deadlock** |
 | (b) Vào phòng | Cả hai khóa `Rooms` trước; vào phòng chỉ cần KEY SHARE 1 dòng `Users` | Xếp hàng ở `Rooms`, bên vào sau nhận 404. KEY SHARE không xung đột với `FOR SHARE` |
 | (c) Nộp đáp án trong trận | Nộp lấy `Rooms` `FOR SHARE`, không khóa `Users` | Xếp hàng ở `Rooms`, không deadlock. Phòng bị xóa trong lúc chờ thì `SingleAsync` ném lỗi (xem Hạn chế đã biết). Chỉ phân tích, không có test đồng thời riêng |
-| (d) Chủ phòng xóa cùng phòng | `DELETE` của chủ phòng cũng phải khóa dòng `Rooms` | Bên sau xếp hàng ở `Rooms` rồi nhận 404. Chủ phòng lấy KEY SHARE, tương thích với `FOR SHARE` của admin |
+| (d) Chủ phòng xóa cùng phòng | `DELETE` của chủ phòng cũng phải khóa dòng `Rooms` | Bên sau xếp hàng ở `Rooms` rồi nhận 404. Hai luồng dùng chung `LockRoomForDeletionAsync` nên khóa cùng thứ tự |
 | (e) Nộp ôn tập trên phòng đó | Nộp: `Users` `FOR UPDATE` → KEY SHARE `PracticeSessions`, `Questions`. Xóa: `Users` `FOR SHARE` → `Questions` → `PracticeAnswers.QuestionId` và `PracticeSessions.RoomId` về NULL | Xếp hàng ở `Users`, không deadlock và không có `23503`. `UPDATE RoomId` **không** xung đột với KEY SHARE (unique index một phần). Khóa kiểu cũ thì **deadlock**, hoặc `23503` nếu người ôn không có thưởng |
 
 **Khi thêm FK mới.** `AdminRoomDeletionForeignKeyTests` đọc `pg_constraint` và so mọi FK trỏ tới `Rooms`, `Players`, `Questions`, `Answers` với danh sách cố định. Nó cũng kiểm rằng chỉ `MatchRewards` bị sửa hai lần, và `MatchRewards` chỉ trỏ tới `Players`, `Rooms`, `Users`. Khi test đỏ, phải xem lại danh sách khóa trước khi sửa danh sách trong test.

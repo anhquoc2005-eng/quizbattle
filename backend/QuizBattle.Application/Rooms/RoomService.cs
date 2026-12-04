@@ -56,19 +56,18 @@ public sealed class RoomService(
 
     public async Task DeleteRoomAsync(Guid hostUserId, string code, CancellationToken cancellationToken)
     {
-        var normalizedCode = code.ToUpperInvariant();
-        var deletedCount = await roomRepository.DeleteDeletableAsync(hostUserId, normalizedCode, cancellationToken);
-        if (deletedCount > 0)
+        var result = await roomRepository.DeleteDeletableAsync(hostUserId, code.ToUpperInvariant(), cancellationToken);
+        switch (result)
         {
-            return;
+            case RoomDeletionResult.Deleted:
+                return;
+            case RoomDeletionResult.NotFound:
+                throw new NotFoundException("Không tìm thấy phòng.");
+            case RoomDeletionResult.NotDeletable:
+                throw new ConflictException("Chỉ xóa được phòng ở trạng thái Draft hoặc Finished.");
+            default:
+                throw new InvalidOperationException($"Kết quả xóa phòng không hợp lệ: {result}.");
         }
-
-        // Không xóa được dòng nào: đọc lại để phân biệt "không tồn tại/không phải của mình" (404)
-        // với "có nhưng đang Lobby/InProgress" (409).
-        var room = await roomRepository.FindSummaryByCodeForUserAsync(hostUserId, normalizedCode, cancellationToken);
-        throw room is null
-            ? new NotFoundException("Không tìm thấy phòng.")
-            : new ConflictException("Chỉ xóa được phòng ở trạng thái Draft hoặc Finished.");
     }
 
     private static RoomResponse ToResponse(Room room, int questionCount, int playerCount) => new(

@@ -42,7 +42,8 @@ public sealed class AuthProbeController(IConfiguration configuration) : Controll
             MaxAge = TimeSpan.FromMinutes(5),
         });
 
-        var headers = ReportedHeaders.ToDictionary(name => name, name => Request.Headers.TryGetValue(name, out var v) ? v.ToString() : null);        var vercelHeaderNames = Request.Headers.Keys
+        var headers = ReportedHeaders.ToDictionary(name => name, name => Request.Headers.TryGetValue(name, out var v) ? v.ToString() : null);
+        var vercelHeaderNames = Request.Headers.Keys
             .Where(name => name.StartsWith("x-vercel-", StringComparison.OrdinalIgnoreCase))
             .Order(StringComparer.OrdinalIgnoreCase)
             .ToList();

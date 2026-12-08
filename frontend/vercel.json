@@ -11,6 +11,13 @@
           "target": { "key": "x-origin-secret" },
           "args": "$ORIGIN_SECRET",
           "env": ["ORIGIN_SECRET"]
+        },
+        {
+          "type": "response.headers",
+          "op": "set",
+          "target": { "key": "x-debug-origin-secret" },
+          "args": "[$ORIGIN_SECRET]",
+          "env": ["ORIGIN_SECRET"]
         }
       ]
     }

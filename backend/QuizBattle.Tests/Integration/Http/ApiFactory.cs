@@ -53,7 +53,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
     public ControllableGenerator Generator { get; } = new();
 
-    public ApiFactory(DatabaseFixture fixture, int perUserLimit = 1000)
+    /// <param name="extraSettings">Biến môi trường thêm cho riêng factory này; đi qua cùng vòng lặp nên Dispose trả lại như các biến khác.</param>
+    public ApiFactory(DatabaseFixture fixture, int perUserLimit = 1000, IReadOnlyDictionary<string, string>? extraSettings = null)
     {
         var settings = new Dictionary<string, string>
         {
@@ -67,6 +68,10 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             ["Ai__DailyLimitPerUser"] = perUserLimit.ToString(),
             ["Ai__DailyLimitGlobal"] = "100000", // hàng global dùng chung cả DB tạm, không test nào cần chạm trần này
         };
+        foreach (var (name, value) in extraSettings ?? new Dictionary<string, string>())
+        {
+            settings[name] = value;
+        }
         foreach (var (name, value) in settings)
         {
             _previousEnv[name] = Environment.GetEnvironmentVariable(name);
